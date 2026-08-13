@@ -33,36 +33,41 @@ currently editing, and a ring around any player card someone else is dragging. U
 **16 people** can edit at once; the 17th is politely turned away. Extra tabs from the
 same person don't use up a slot.
 
-**Drop anywhere, position works itself out.** A pitch isn't a grid of fixed slots —
-drag a player to any point on it and the position under their name is worked out from
-where they landed, by finding the nearest position in that team's formation. Drop
-someone into the left of midfield and they become `LM`. The label updates *while*
-you drag, so you can see what a drop will produce before letting go. Land within a
-short distance of a position's ideal spot and the marker settles neatly onto it;
-drop further out and they stay exactly where you put them. Positions the formation
-wants but nobody is covering show as dashed circles.
+**The position places the player.** Every player is added with the position they
+actually play, and that is what puts them on the pitch — nobody is positioned by hand.
+Drag someone onto a side and they take up their own position automatically. Positions
+the formation wants but nobody covers show as dashed circles.
+
+**Two of the same position collide, visibly.** This is what the app is for. If two
+centre backs end up on the same team they are drawn **stacked on top of each other** —
+overlapping shirts inside a pulsing amber ring, a ⚠ badge with the count, both names on
+amber plates and a `CB · clash` tag underneath. They are literally trying to stand in
+the same place, so the board shows them doing it. The same picture appears in the
+exported image, so the clash survives into the group chat.
+
+The warning names the fix:
+
+> ⚠️ **Red** has 2 Centre Backs competing for the same spot — Somya Panda and Tanmay.
+> **Black** has no Centre Back at all. *Move one to Black.*
+
+It only suggests the move when the move actually helps. With three centre backs across
+two sides, shifting one just relocates the clash, so it says so and points at a position
+nobody is covering instead:
+
+> ⚠️ **Red** has 2 Centre Backs competing for the same spot — Somya Panda and Satwik.
+> **Black** already has 1, so moving one across only shifts the clash. *Switch one to
+> Left Defender, which nobody is covering.*
 
 **Positions, not prices.** Each card shows the player's name and, underneath, the
-position they're currently standing in — `GK`, `LD`, `CM`, `RF`. A player can also be
-given a *preferred* position when they're added; that's kept separate from where they
-actually are, and only used to seed Auto-fill.
+position they play — `GK`, `LD`, `CM`, `RF`.
 
 **Even-distribution warnings.** The Balance panel calls out anything that makes the
 sides lopsided:
 
-- **two players standing in the same position** — *"White has 2 Left Midfielders
-  (Sharon and Nathan). Move one to Right Forward."* Both get an orange ring on the
-  pitch, and the suggested move names a position nobody is covering. It's measured
-  against the formation, so two centre backs in a 4-4-2 is fine (that formation has
-  two) while a third is flagged.
-- **two players who play the same position in real life** — a different problem, and
-  easy to miss, because the formation quietly spreads them out. Put two centre backs on
-  one side of a 2-3-2 and they'll be labelled `LD` and `RD`, looking perfectly balanced.
-  This catches it: *"White has 2 players who play Centre Back (Tanmay and Somya), but
-  2-3-2 has no Centre Back — Tanmay at Left Defender, Somya at Right Defender. They are
-  covering different roles, so expect them to compete for the same defensive space."*
-  Both markers get a violet ring and a 🛡 next to their position.
-- **a position nobody is covering** — *"White has nobody at Right Forward."*
+- **the same position stacked on one side** — the headline check, drawn on the pitch as
+  described above. It's measured against the formation, so two centre backs in a 4-4-2
+  is fine (that formation has two slots) while a third collides.
+- **a position nobody is covering** — *"Red has nobody at Left Defender, Right Defender."*
 - **no goalkeeper** — the one gap worth shouting about, shown in red
 - uneven squad sizes, players still on a bench, players with no team yet
 
@@ -92,12 +97,15 @@ formation keeps everyone exactly where they're standing and just re-reads their
 positions against the new anchors; a formation too small for the players already on the
 pitch is refused rather than silently dropping people.
 
-**Moving players.** Drag from anywhere to anywhere — squad list, either pitch, either
-bench. On a phone, tap a player to pick them up and tap where they should go.
-Right-click (or long-press) any player for a menu: move to the other team, send to the
-bench, back to the squad list, or remove from the game — so dragging is never the only
-way to do something. **Auto-fill** puts everyone waiting onto free positions, matching
-preferred positions first and alternating sides so the teams fill evenly.
+**Moving players.** Dragging chooses a *side*, never a spot — drop a player on a pitch
+and they join that team at their own position. On a phone, tap a player then tap the
+side. Right-click (or long-press) anyone for a menu: move to the other team, bench,
+back to the squad list, remove, or **change the position they play**, which moves them
+on the pitch immediately. Dragging is never the only way to do something.
+
+**Auto-balance** is the quickest route to even sides. It deals players out position by
+position, alternating teams, so two centre backs end up one each instead of both in the
+same defence, and the squads stay level in size.
 
 **Removing players.** A delete happens immediately with an **Undo** in the corner for
 six seconds — no confirmation dialog to click through, and reachable in one step from
@@ -188,10 +196,11 @@ Anywhere else: build `npm install`, start `npm start`, set `ACCESS_CODE` and
 npm test
 ```
 
-`test/positions.js` needs nothing running. It checks position inference (every anchor
-resolves to itself, nearby drops read correctly, points between anchors pick a
-neighbour), the snap radius, the 1-2-3-2 shape of the 8-a-side formation, that all
-formations are well formed with the keeper at their own end, and edge clamping.
+`test/positions.js` needs nothing running. It checks that a correct side occupies eight
+separate points, that two centre backs on one team collide onto a single point holding
+both of them, that splitting them across the sides clears it, that a 4-4-2 gives its two
+centre backs a slot each while a third collides, and that every formation is well formed
+with the keeper at their own end.
 
 `test/teams.js` needs nothing running. It checks the kit palette, that off-palette
 colours are refused, that shirt initials pick the readable ink for each kit and clear
@@ -207,9 +216,8 @@ refused.
 
 ```
 server.js              Express + Socket.IO. Holds the board, validates every change.
-public/formations.js   Positions, formation anchors, position inference, clamping.
-                       Loaded by both the server and the browser, so a drop is
-                       resolved to a position the same way in each.
+public/formations.js   Positions, their homes, formation anchors, and the layout
+                       that turns a squad into points on a pitch.
 public/teams.js        Kit palette and the contrast rules for shirt initials.
 public/facts.js        The daily musings and the day-based picker.
 public/app.js          Rendering, drag & drop, balance analysis, share, PNG export.
@@ -220,11 +228,16 @@ data/state.json        The current board (written a moment after each change).
 data/config.json       Generated access code and session secret.
 ```
 
-A player on a pitch is stored as `{ team, x, y, pos }` — percentages, never pixels, so
-a lineup survives any window size. `pos` is derived on the server from `x`/`y` at the
-moment of the drop, which is why two people dragging the same player can never disagree
-about where he ended up. Boards saved by the earlier slot-based build are converted to
-coordinates automatically on first load.
+A player is stored as `{ name, position, team, benched }` — no coordinates anywhere.
+Where everyone stands is computed by `layoutTeam()` from the position they play and the
+team's formation, so the same squad always draws the same way and two people editing at
+once can never disagree about anyone's spot.
+
+That function is also what produces the clash: a formation slot is handed to one player,
+and anyone left over with that position lands on the same point. In 2-3-2 there is no
+centre-back slot at all, so both centre backs go to the position's `home` — the centre
+of defence — and stack. Boards saved by earlier builds are converted on load, keeping
+the position and discarding the old drag coordinates.
 
 The server is the single source of truth. Clients send small intents (`player:assign`,
 `team:set`, `lineup:auto`) and the server validates them, applies them, and broadcasts

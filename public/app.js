@@ -1,7 +1,6 @@
 import {
   FORMATIONS, POSITIONS, POSITION_CODES, GROUPS, GROUP_LABEL,
-  formationOf, groupOf, labelOf, inferClosestPosition, anchorCounts,
-  clampX, clampY, SNAP_RADIUS,
+  formationOf, groupOf, labelOf, anchorCounts, layoutTeam, missingPositions,
 } from './formations.js';
 import { TEAM_COLORS, textOn, outlineOn, isLight, colorName } from './teams.js';
 import { factForToday } from './facts.js';
@@ -53,7 +52,6 @@ let socket = null;
 let sweepTimer = null;              // clears stale cursors and abandoned drags
 let selectedId = null;              // tap-to-select-then-tap-to-place
 const remoteGrabs = new Map();      // uid -> { playerId, colour, name }
-const remoteDrags = new Map();      // playerId -> { x, y, team, at }  (ephemeral preview)
 const remoteCursors = new Map();
 
 const playerById = (id) => state?.players.find((p) => p.id === id) || null;
@@ -124,19 +122,8 @@ function connect() {
 
   socket.on('grab', (g) => {
     if (g.playerId) remoteGrabs.set(g.id, g);
-    else {
-      const prev = remoteGrabs.get(g.id);
-      if (prev) remoteDrags.delete(prev.playerId);
-      remoteGrabs.delete(g.id);
-    }
+    else remoteGrabs.delete(g.id);
     paintGrabs();
-  });
-
-  // Someone else is mid-drag: move their marker locally until the real state lands.
-  socket.on('drag', (d) => {
-    if (!d?.playerId) return;
-    remoteDrags.set(d.playerId, { ...d, at: Date.now() });
-    applyRemoteDrag(d);
   });
 
   socket.on('cursor', (c) => {
@@ -150,8 +137,6 @@ function connect() {
     for (const [id, c] of remoteCursors) {
       if (now - c.at > 6000) { remoteCursors.delete(id); changed = true; }
     }
-    // A collaborator who vanished mid-drag shouldn't leave a marker stuck.
-    for (const [id, d] of remoteDrags) if (now - d.at > 5000) remoteDrags.delete(id);
     if (changed) paintCursors();
   }, 2000);
 }
@@ -168,9 +153,15 @@ function send(op) {
 
 /* ════════════════════════════════════════════════════════ static UI wiring */
 function buildStaticUI() {
+  // The position is what places a player on the pitch, so it is not optional.
   const sel = $('#addPos');
-  sel.innerHTML = `<option value="">Any position</option>` +
-    POSITION_CODES.map((c) => `<option value="${c}">${c} · ${POSITIONS[c].label}</option>`).join('');
+  sel.innerHTML = GROUPS.map((g) => {
+    const codes = POSITION_CODES.filter((c) => POSITIONS[c].group === g);
+    return `<optgroup label="${GROUP_LABEL[g]}">` +
+      codes.map((c) => `<option value="${c}">${c} · ${POSITIONS[c].label}</option>`).join('') +
+      `</optgroup>`;
+  }).join('');
+  sel.value = 'CM';
 
   $('#addForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -179,7 +170,7 @@ function buildStaticUI() {
     if (!name) return;
     const err = $('#addError');
     err.hidden = true;
-    const res = await send({ type: 'player:add', name, preferred: sel.value || null });
+    const res = await send({ type: 'player:add', name, position: sel.value });
     if (res?.error) { err.textContent = res.error; err.hidden = false; return; }
     input.value = '';
     input.focus();
@@ -256,8 +247,7 @@ function analyse() {
   const out = {
     teams: {},
     warnings: [],
-    dupePlayerIds: new Set(),
-    preferClashIds: new Set(),
+    conflictIds: new Set(),
     unassigned: state.players.filter((p) => !p.team),
   };
 
@@ -265,44 +255,23 @@ function analyse() {
     const team = state.teams[id];
     const formation = formationOf(team.formation);
     const squad = state.players.filter((p) => p.team === id);
-    const placed = squad.filter((p) => p.x != null);
-    const bench = squad.filter((p) => p.x == null);
+    const playing = squad.filter((p) => !p.benched);
+    const bench = squad.filter((p) => p.benched);
 
-    const expected = anchorCounts(formation);
-    const actual = {};
-    for (const p of placed) actual[p.pos] = (actual[p.pos] ?? 0) + 1;
+    // Where everyone stands, derived from the position they play.
+    const spots = layoutTeam(formation, playing);
+    const conflicts = spots.filter((s) => s.players.length > 1);
+    for (const c of conflicts) for (const p of c.players) out.conflictIds.add(p.id);
 
-    const duplicates = [];
-    const missing = [];
-    for (const pos of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
-      const have = actual[pos] ?? 0;
-      const want = expected[pos] ?? 0;
-      if (have > want) duplicates.push({ pos, players: placed.filter((p) => p.pos === pos) });
-      if (have < want) missing.push({ pos, count: want - have });
-    }
-    for (const d of duplicates) for (const p of d.players) out.dupePlayerIds.add(p.id);
+    const missing = missingPositions(formation, playing);
 
     const groupCount = Object.fromEntries(GROUPS.map((g) => [g, 0]));
-    for (const p of placed) groupCount[groupOf(p.pos)] += 1;
-
-    // Players who WANT the same job, which is a different problem from two people
-    // standing in the same place. Two centre backs on one side clash even when the
-    // formation has no centre back and quietly spreads them to LD and RD.
-    const wanted = new Map();
-    for (const p of squad) {
-      if (!p.preferred) continue;
-      if (!wanted.has(p.preferred)) wanted.set(p.preferred, []);
-      wanted.get(p.preferred).push(p);
-    }
-    const preferClashes = [...wanted.entries()]
-      .filter(([pos, list]) => list.length > 1 && list.length > (expected[pos] ?? 0))
-      .map(([pos, list]) => ({ pos, players: list, room: expected[pos] ?? 0 }));
-    for (const c of preferClashes) for (const p of c.players) out.preferClashIds.add(p.id);
+    for (const p of playing) groupCount[groupOf(p.position)] += 1;
 
     out.teams[id] = {
-      id, team, formation, squad, placed, bench, duplicates, missing, groupCount, preferClashes,
-      free: formation.size - placed.length,
-      balanced: duplicates.length === 0 && missing.length === 0 && placed.length === formation.size,
+      id, team, formation, squad, playing, bench, spots, conflicts, missing, groupCount,
+      free: formation.size - playing.length,
+      balanced: conflicts.length === 0 && missing.length === 0 && playing.length === formation.size,
     };
   }
 
@@ -311,60 +280,55 @@ function analyse() {
   const W = (sev, ic, text) => out.warnings.push({ sev, ic, text });
   const posName = (pos, n = 1) => `${labelOf(pos)}${n > 1 ? 's' : ''}`;
 
-  // 1 — two people standing in the same position
+  // 1 — the point of the whole app: the same position stacked on one side.
+  // The fix is always the same, so say it plainly: send one to the other team.
   for (const t of [A, B]) {
-    for (const d of t.duplicates) {
-      const names = d.players.map((p) => esc(p.name)).join(' and ');
-      // Deterministic suggestion: point them at a position nobody is covering.
-      const fix = t.missing.length ? ` Move one to <strong>${esc(labelOf(t.missing[0].pos))}</strong>.` : '';
-      W('med', '⚠️',
-        `<strong>${esc(t.team.name)}</strong> has ${d.players.length} ${esc(posName(d.pos, d.players.length))} ` +
-        `(${names}).${fix}`);
-    }
-  }
-
-  // 2 — players who play the same position in real life, on the same side.
-  // The formation may have quietly spread them elsewhere, which hides the clash.
-  const conflictWord = {
-    goalkeeper: 'both want the gloves',
-    defender: 'expect them to compete for the same defensive space',
-    midfielder: 'expect them to occupy the same midfield space',
-    forward: 'expect them to run into the same channels',
-  };
-  for (const t of [A, B]) {
-    for (const c of t.preferClashes) {
+    const other = t === A ? B : A;
+    for (const c of t.conflicts) {
       const label = labelOf(c.pos);
       const names = c.players.map((p) => esc(p.name)).join(' and ');
-      const standing = c.players
-        .filter((p) => p.pos && p.pos !== c.pos)
-        .map((p) => `${esc(p.name)} at ${esc(labelOf(p.pos))}`);
+      const otherHas = other.playing.filter((p) => p.position === c.pos).length;
+      const otherRoom = anchorCounts(other.formation)[c.pos] ?? 0;
 
-      const room = c.room === 0
-        ? `${esc(t.formation.name)} has no ${esc(label)}`
-        : `there ${c.room === 1 ? 'is only 1 spot' : `are only ${c.room} spots`}`;
-      const spread = standing.length ? ` — ${standing.join(', ')}.` : '.';
+      // Only suggest the swap when it actually clears the clash rather than
+      // moving it to the other side.
+      let advice;
+      if (otherHas + 1 <= Math.max(1, otherRoom)) {
+        advice = otherHas === 0
+          ? `<strong>${esc(other.team.name)}</strong> has no ${esc(label)} at all. ` +
+            `<em>Move one to ${esc(other.team.name)}.</em>`
+          : `<em>Move one to ${esc(other.team.name)}.</em>`;
+      } else {
+        const gap = t.missing.find((m) => m.pos !== 'GK');
+        advice = `<strong>${esc(other.team.name)}</strong> already has ${otherHas}, so moving one across ` +
+          `only shifts the clash. ` + (gap
+            ? `<em>Switch one to ${esc(labelOf(gap.pos))}, which nobody is covering.</em>`
+            : `<em>There are more ${esc(label)}s here than either side can field.</em>`);
+      }
 
-      W('med', '🛡️',
-        `<strong>${esc(t.team.name)}</strong> has ${c.players.length} players who play ` +
-        `<strong>${esc(label)}</strong> (${names}), but ${room}${spread} ` +
-        `They are covering different roles, so ${conflictWord[groupOf(c.pos)]}.`);
+      W('high', '⚠️',
+        `<strong>${esc(t.team.name)}</strong> has ${c.players.length} ${esc(posName(c.pos, c.players.length))} ` +
+        `competing for the same spot — ${names}. ${advice}`);
     }
   }
 
-  // 3 — a position in the formation nobody is covering
+  // 2 — a position in the formation nobody is covering
   for (const t of [A, B]) {
     const gaps = t.missing.filter((m) => m.pos !== 'GK');
-    if (gaps.length && t.placed.length) {
+    if (gaps.length && t.playing.length) {
       W('low', '🕳️',
         `<strong>${esc(t.team.name)}</strong> has nobody at ` +
         `${gaps.map((m) => `<strong>${esc(labelOf(m.pos))}</strong>`).join(', ')}.`);
     }
   }
 
-  // 4 — no keeper is the one gap worth shouting about
+  // 3 — no keeper is the one gap worth shouting about
   for (const t of [A, B]) {
-    if (t.placed.length && !t.placed.some((p) => p.pos === 'GK')) {
-      W('high', '🧤', `<strong>${esc(t.team.name)}</strong> has no goalkeeper.`);
+    if (t.playing.length && !t.playing.some((p) => p.position === 'GK')) {
+      const other = t === A ? B : A;
+      const spare = other.playing.filter((p) => p.position === 'GK').length > 1;
+      W('high', '🧤', `<strong>${esc(t.team.name)}</strong> has no goalkeeper.` +
+        (spare ? ` <em>${esc(other.team.name)} has two — move one across.</em>` : ''));
     }
   }
 
@@ -443,11 +407,8 @@ function poolItem(p) {
   const node = el('div', `pool-item${selectedId === p.id ? ' selected' : ''}`);
   node.dataset.player = p.id;
   node.tabIndex = 0;
-  const pref = p.preferred
-    ? `<span class="dot role-${groupOf(p.preferred)}">${esc(p.preferred)}</span>`
-    : `<span class="dot role-any" title="No preferred position">–</span>`;
   node.innerHTML =
-    pref +
+    `<span class="dot role-${groupOf(p.position)}" title="${esc(labelOf(p.position))}">${esc(p.position)}</span>` +
     `<span class="nm">${esc(p.name)}</span>` +
     `<button class="x" title="Remove ${esc(p.name)} from the game" aria-label="Remove ${esc(p.name)}">✕</button>`;
   node.querySelector('.x').addEventListener('click', (e) => { e.stopPropagation(); removePlayer(p); });
@@ -553,26 +514,26 @@ function updateTeamCard(node, t, a) {
   setVal(node.name, t.team.name);
   if (document.activeElement !== node.formation) node.formation.value = t.team.formation;
 
-  node.count.textContent = `${t.placed.length}/${t.formation.size}`;
-  node.count.classList.toggle('over', t.placed.length !== t.formation.size);
+  node.count.textContent = `${t.playing.length}/${t.formation.size}`;
+  node.count.classList.toggle('over', t.playing.length !== t.formation.size);
 
-  const issues = t.duplicates.length + t.missing.filter((m) => m.pos !== 'GK').length;
-  const clashes = t.preferClashes.length;
-  // Position coverage and squad make-up are different questions, so a side can be
-  // shaped correctly and still have two players who want the same job.
-  const clashNote = clashes ? ` · ${clashes} role clash${clashes > 1 ? 'es' : ''}` : '';
-  node.status.className = `team-status ${issues ? 'warn' : t.balanced && !clashes ? 'good' : clashes ? 'warn' : ''}`;
-  node.status.textContent = !t.placed.length ? 'Drag players onto the pitch to start.'
-    : issues ? `⚠ ${issues} position issue${issues > 1 ? 's' : ''}${clashNote}`
-    : t.balanced ? `✓ Formation balanced${clashNote}`
-    : `${t.free} spot${t.free > 1 ? 's' : ''} still open${clashNote}`;
+  // A clash is the loud problem; an uncovered position is the quiet one.
+  const clashes = t.conflicts.length;
+  const gaps = t.missing.filter((m) => m.pos !== 'GK').length;
+  const gapNote = gaps ? ` · ${gaps} position${gaps > 1 ? 's' : ''} unfilled` : '';
+  node.status.className = `team-status ${clashes ? 'clash' : gaps ? 'warn' : t.balanced ? 'good' : ''}`;
+  node.status.textContent = !t.playing.length ? 'Drop players here to build this side.'
+    : clashes ? `⚠ ${clashes} position clash${clashes > 1 ? 'es' : ''}${gapNote}`
+    : t.balanced ? '✓ Evenly spread — every position covered once'
+    : gaps ? `${gaps} position${gaps > 1 ? 's' : ''} still unfilled`
+    : `${t.free} spot${t.free > 1 ? 's' : ''} still open`;
 
-  // empty anchors — one ghost per position the formation wants but nobody covers
-  $$('.slot, .anchor-ghost', node.pitch).forEach((n) => n.remove());
-  const remaining = {};
-  for (const p of t.placed) remaining[p.pos] = (remaining[p.pos] ?? 0) + 1;
+  // Empty anchors — one ghost per position the formation wants but nobody plays.
+  $$('.slot, .stack, .anchor-ghost', node.pitch).forEach((n) => n.remove());
+  const covered = {};
+  for (const p of t.playing) covered[p.position] = (covered[p.position] ?? 0) + 1;
   for (const anchor of t.formation.anchors) {
-    if (remaining[anchor.pos] > 0) { remaining[anchor.pos] -= 1; continue; }
+    if (covered[anchor.pos] > 0) { covered[anchor.pos] -= 1; continue; }
     const ghost = el('div', 'anchor-ghost', `<span>${esc(anchor.pos)}</span>`);
     ghost.style.left = `${anchor.x}%`;
     ghost.style.top = `${anchor.y}%`;
@@ -580,7 +541,7 @@ function updateTeamCard(node, t, a) {
     node.pitch.appendChild(ghost);
   }
 
-  for (const p of t.placed) node.pitch.appendChild(markerNode(t, p, a));
+  for (const spot of t.spots) node.pitch.appendChild(spotNode(t, spot, a));
 
   node.benchRow.innerHTML = '';
   if (!t.bench.length) {
@@ -590,47 +551,76 @@ function updateTeamCard(node, t, a) {
       const b = el('div', `bench-item${selectedId === p.id ? ' selected' : ''}`);
       b.dataset.player = p.id;
       b.tabIndex = 0;
-      b.innerHTML = `<span class="mini role-${p.preferred ? groupOf(p.preferred) : 'any'}">${esc(p.preferred ?? '–')}</span>${esc(p.name)}`;
+      b.innerHTML = `<span class="mini role-${groupOf(p.position)}">${esc(p.position)}</span>${esc(p.name)}`;
       node.benchRow.appendChild(b);
     }
   }
 }
 
-/** A player standing on the pitch. Name on top, the position they're in below it. */
-function markerNode(t, p, a) {
-  const node = el('div', 'slot filled');
-  node.style.left = `${p.x}%`;
-  node.style.top = `${p.y}%`;
-  node.dataset.player = p.id;
+/**
+ * One point on the pitch. Usually a single player; when two or more play the
+ * same position they are drawn overlapping, because they are literally trying
+ * to stand in the same place.
+ */
+function spotNode(t, spot, a) {
+  const single = spot.players.length === 1;
+  const node = el('div', single ? 'slot filled' : 'slot stack conflict');
+  node.style.left = `${spot.x}%`;
+  node.style.top = `${spot.y}%`;
   node.dataset.team = t.id;
-  node.tabIndex = 0;
+  node.style.zIndex = single ? 1 : 3;      // a clash should never hide behind a marker
 
-  const duped = a.dupePlayerIds.has(p.id);
-  const clash = a.preferClashIds.has(p.id);
-  if (duped) node.classList.add('dupe');
-  if (clash) node.classList.add('pref-clash');
+  if (single) {
+    const p = spot.players[0];
+    node.dataset.player = p.id;
+    node.tabIndex = 0;
+    node.innerHTML =
+      `<div class="shirt-box">${shirtSVG(t.team.color, initials(p.name))}` +
+      `<button class="x" title="Send ${esc(p.name)} back to the squad" aria-label="Send ${esc(p.name)} back to the squad">✕</button></div>` +
+      `<div class="plate"><div class="nm">${esc(p.name)}</div><div class="ps">${esc(p.position)}</div></div>`;
+    node.setAttribute('aria-label', `${p.name}, ${labelOf(p.position)}, ${t.team.name}. Press Enter for options.`);
+    node.title = `${p.name}\n${labelOf(p.position)} · ${t.team.name}`;
+    node.querySelector('.x').addEventListener('click', (e) => {
+      e.stopPropagation();
+      send({ type: 'player:assign', id: p.id, team: null });
+    });
+    return node;
+  }
 
-  const flag = duped
-    ? `<span class="flag" title="Another ${esc(labelOf(p.pos))} is on this team">⚠</span>` : '';
-  const clashDot = clash
-    ? `<span class="clash-dot" title="Another ${esc(labelOf(p.preferred))} is on this team">🛡</span>` : '';
+  // ── the clash graphic ───────────────────────────────────────────────────
+  const label = labelOf(spot.pos);
+  const names = spot.players.map((p) => p.name).join(' and ');
 
-  node.innerHTML =
-    `<div class="shirt-box">${shirtSVG(t.team.color, initials(p.name))}${flag}` +
-    `<button class="x" title="Send ${esc(p.name)} back to the squad" aria-label="Send ${esc(p.name)} back to the squad">✕</button></div>` +
-    `<div class="plate"><div class="nm">${esc(p.name)}</div><div class="ps">${esc(p.pos)}${clashDot}</div></div>`;
+  const shirts = spot.players
+    .map((p, i) => `<span class="stack-shirt" style="z-index:${spot.players.length - i}">
+        ${shirtSVG(t.team.color, initials(p.name))}</span>`)
+    .join('');
 
+  const plates = spot.players.map((p) => `
+    <div class="plate" data-player="${p.id}" tabindex="0"
+         aria-label="${esc(p.name)}, ${esc(label)}, ${esc(t.team.name)}, position clash. Press Enter for options.">
+      <div class="nm">${esc(p.name)}</div>
+    </div>`).join('');
+
+  node.innerHTML = `
+    <div class="stack-shirts">
+      ${shirts}
+      <span class="stack-badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18">
+          <path d="M12 2.6 L22.4 20.6 H1.6 Z" fill="#ffc247" stroke="#7a5200" stroke-width="1.4" stroke-linejoin="round"/>
+          <rect x="11" y="8.4" width="2" height="6" rx="1" fill="#4a3200"/>
+          <circle cx="12" cy="17.2" r="1.2" fill="#4a3200"/>
+        </svg>
+        <b>${spot.players.length}</b>
+      </span>
+    </div>
+    <div class="stack-plates">${plates}</div>
+    <div class="stack-tag">${esc(spot.pos)} · clash</div>`;
+
+  node.setAttribute('role', 'group');
   node.setAttribute('aria-label',
-    `${p.name}, ${labelOf(p.pos)}, ${t.team.name}. Press Enter for options.`);
-  node.title = `${p.name}\n${labelOf(p.pos)} · ${t.team.name}` +
-    (p.preferred ? `\nPlays ${labelOf(p.preferred)}` : '') +
-    (duped ? `\n⚠ Another ${labelOf(p.pos)} is on this team` : '') +
-    (clash ? `\n🛡 Another ${labelOf(p.preferred)} is on this team` : '');
-
-  node.querySelector('.x').addEventListener('click', (e) => {
-    e.stopPropagation();
-    send({ type: 'player:assign', id: p.id, team: t.id });
-  });
+    `Position clash: ${spot.players.length} ${labelOf(spot.pos)}s on ${t.team.name} — ${names}.`);
+  node.title = `${spot.players.length} ${label}s on ${t.team.name}\n${names}\n\nMove one to the other team.`;
   return node;
 }
 
@@ -681,16 +671,6 @@ function paintGrabs() {
     if (getComputedStyle(target).position === 'static') target.style.position = 'relative';
     target.appendChild(ring);
   }
-}
-
-/** Move someone else's marker while they drag, without waiting for a save. */
-function applyRemoteDrag(d) {
-  const node = document.querySelector(`.slot[data-player="${d.playerId}"]`);
-  if (!node) return;
-  node.style.left = `${d.x}%`;
-  node.style.top = `${d.y}%`;
-  const ps = node.querySelector('.ps');
-  if (ps && d.pos) ps.textContent = d.pos;
 }
 
 /* ═══════════════════════════════════════════════════════ player removal */
@@ -752,13 +732,20 @@ function openCtxMenu(playerId, x, y) {
   const items = [];
   if (p.team !== 'A') items.push(['assignA', `Move to ${state.teams.A.name}`]);
   if (p.team !== 'B') items.push(['assignB', `Move to ${state.teams.B.name}`]);
-  if (p.x != null) items.push(['bench', 'Send to bench']);
+  if (p.team && !p.benched) items.push(['bench', 'Send to bench']);
+  if (p.team && p.benched) items.push(['play', 'Bring on']);
   if (p.team) items.push(['pool', 'Back to squad list']);
   items.push(['remove', 'Remove from game']);
 
-  menu.innerHTML = `<div class="ctx-head">${esc(p.name)}${p.pos ? ` · ${esc(labelOf(p.pos))}` : ''}</div>` +
+  // Changing the position moves them on the pitch, so it belongs here too.
+  const positions = `<div class="ctx-sub">Plays</div><div class="pos-grid">` +
+    POSITION_CODES.map((c) => `<button class="pos-chip role-${groupOf(c)}${c === p.position ? ' current' : ''}"
+        data-pos="${c}" title="${esc(POSITIONS[c].label)}">${c}</button>`).join('') + `</div>`;
+
+  menu.innerHTML = `<div class="ctx-head">${esc(p.name)} · ${esc(labelOf(p.position))}</div>` +
     items.map(([act, label]) =>
-      `<button class="ctx-item${act === 'remove' ? ' danger' : ''}" data-act="${act}">${esc(label)}</button>`).join('');
+      `<button class="ctx-item${act === 'remove' ? ' danger' : ''}" data-act="${act}">${esc(label)}</button>`).join('') +
+    positions;
 
   menu.hidden = false;
   const r = menu.getBoundingClientRect();
@@ -766,13 +753,21 @@ function openCtxMenu(playerId, x, y) {
   menu.style.top = `${Math.min(y, window.innerHeight - r.height - 8)}px`;
 
   menu.onclick = (e) => {
+    const pos = e.target.closest('[data-pos]')?.dataset.pos;
+    if (pos) {
+      e.stopPropagation();
+      closeCtxMenu();
+      send({ type: 'player:position', id: p.id, position: pos });
+      return;
+    }
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (!act) return;
     e.stopPropagation();
     closeCtxMenu();
     if (act === 'assignA') send({ type: 'player:assign', id: p.id, team: 'A' });
     if (act === 'assignB') send({ type: 'player:assign', id: p.id, team: 'B' });
-    if (act === 'bench') send({ type: 'player:assign', id: p.id, team: p.team });
+    if (act === 'bench') send({ type: 'player:assign', id: p.id, team: p.team, benched: true });
+    if (act === 'play') send({ type: 'player:assign', id: p.id, team: p.team });
     if (act === 'pool') send({ type: 'player:assign', id: p.id, team: null });
     if (act === 'remove') removePlayer(p);
   };
@@ -782,7 +777,6 @@ function openCtxMenu(playerId, x, y) {
 function installDragEngine() {
   let drag = null;
   let handledUpAt = -1e9;
-  let lastBroadcast = 0;
 
   const clearHot = () => {
     $$('.drop-hot').forEach((n) => n.classList.remove('drop-hot'));
@@ -794,15 +788,6 @@ function installDragEngine() {
     const node = document.elementFromPoint(x, y);
     if (drag?.ghost) drag.ghost.style.display = '';
     return node?.closest?.('[data-drop]') ?? null;
-  };
-
-  /** Turn a screen point over a pitch into pitch percentages + the position it implies. */
-  const pitchPoint = (pitchEl, clientX, clientY) => {
-    const r = pitchEl.getBoundingClientRect();
-    const x = clampX(((clientX - r.left) / r.width) * 100);
-    const y = clampY(((clientY - r.top) / r.height) * 100);
-    const formation = formationOf(state.teams[pitchEl.dataset.team].formation);
-    return { x, y, ...inferClosestPosition(formation, x, y) };
   };
 
   document.addEventListener('pointerdown', (e) => {
@@ -837,27 +822,18 @@ function installDragEngine() {
 
     clearHot();
     const target = hitTest(e.clientX, e.clientY);
-    if (!target) { drag.ghost.querySelector('.ps').textContent = ''; return; }
+    const tag = drag.ghost.querySelector('.ps');
+    if (!target) { tag.textContent = drag.player.position; return; }
     target.classList.add('drop-hot');
 
     if (target.dataset.drop === 'pitch') {
-      // Show the position this drop would produce, before they let go.
-      const hit = pitchPoint(target, e.clientX, e.clientY);
-      drag.ghost.querySelector('.ps').textContent = hit.pos;
-      drag.hit = { team: target.dataset.team, ...hit };
-
-      if (hit.distance <= SNAP_RADIUS) {
-        const ghostAnchor = target.querySelector(`.anchor-ghost[data-anchor="${hit.pos}"]`);
-        ghostAnchor?.classList.add('anchor-target');
-      }
-      const now = performance.now();
-      if (now - lastBroadcast > 90) {
-        lastBroadcast = now;
-        socket.emit('drag', { playerId: drag.id, team: target.dataset.team, x: hit.x, y: hit.y, pos: hit.pos });
-      }
+      // Dropping on a pitch means "join this side" — the position they play
+      // decides where they stand, so highlight that spot instead.
+      const team = target.dataset.team;
+      tag.textContent = `→ ${state.teams[team].name}`;
+      target.querySelector(`.anchor-ghost[data-anchor="${drag.player.position}"]`)?.classList.add('anchor-target');
     } else {
-      drag.ghost.querySelector('.ps').textContent = target.dataset.drop === 'bench' ? 'Bench' : 'Squad';
-      drag.hit = null;
+      tag.textContent = target.dataset.drop === 'bench' ? '→ Bench' : '→ Squad';
     }
   }, { passive: false });
 
@@ -873,7 +849,7 @@ function installDragEngine() {
     if (!d.moved) {                       // a tap: select, or place the current selection
       const target = e.target?.closest?.('[data-drop]') ?? null;
       if (selectedId && selectedId !== d.id && target) {
-        dropOn(selectedId, target, e.clientX, e.clientY);
+        dropOn(selectedId, target);
         selectedId = null;
       } else {
         selectedId = selectedId === d.id ? null : d.id;
@@ -885,7 +861,7 @@ function installDragEngine() {
     d.ghost?.remove();
     socket.emit('grab', { playerId: null });
     const target = hitTest(e.clientX, e.clientY);
-    if (target) dropOn(d.id, target, e.clientX, e.clientY);
+    if (target) dropOn(d.id, target);
     else render();                        // dropped nowhere: snap the marker back
   });
 
@@ -905,7 +881,7 @@ function installDragEngine() {
     if (!selectedId || performance.now() - handledUpAt < 400) return;
     const target = e.target?.closest?.('[data-drop]') ?? null;
     if (!target || target.dataset.player) return;
-    dropOn(selectedId, target, e.clientX, e.clientY);
+    dropOn(selectedId, target);
     selectedId = null;
     render();
   });
@@ -939,17 +915,12 @@ function installDragEngine() {
   }
 }
 
-function dropOn(playerId, target, clientX, clientY) {
+/** Where a player is dropped only decides their side, never their spot. */
+function dropOn(playerId, target) {
   const kind = target.dataset.drop;
   if (kind === 'pool') return send({ type: 'player:assign', id: playerId, team: null });
-  if (kind === 'bench') return send({ type: 'player:assign', id: playerId, team: target.dataset.team });
-  if (kind === 'pitch') {
-    const r = target.getBoundingClientRect();
-    // A keyboard/tap placement with no pointer position lands in the middle.
-    const x = clampX(Number.isFinite(clientX) ? ((clientX - r.left) / r.width) * 100 : 50);
-    const y = clampY(Number.isFinite(clientY) ? ((clientY - r.top) / r.height) * 100 : 50);
-    return send({ type: 'player:place', id: playerId, team: target.dataset.team, x, y });
-  }
+  if (kind === 'bench') return send({ type: 'player:assign', id: playerId, team: target.dataset.team, benched: true });
+  if (kind === 'pitch') return send({ type: 'player:assign', id: playerId, team: target.dataset.team });
 }
 
 /* ═════════════════════════════════════════════════════════ remote cursors */
@@ -996,10 +967,10 @@ function prettyTime(t) {
 
 /** Players in football order — keeper first, then out from the back. */
 function inFormationOrder(t) {
-  const left = [...t.placed];
+  const left = [...t.playing];
   const ordered = [];
   for (const anchor of t.formation.anchors) {
-    const i = left.findIndex((p) => p.pos === anchor.pos);
+    const i = left.findIndex((p) => p.position === anchor.pos);
     if (i >= 0) ordered.push(left.splice(i, 1)[0]);
   }
   return [...ordered, ...left];       // anyone doubled up trails the main eleven
@@ -1017,7 +988,7 @@ function buildShareText() {
   for (const id of ['A', 'B']) {
     const t = a.teams[id];
     L.push(`*${t.team.name}* — ${t.formation.name} (${t.squad.length})`);
-    for (const p of inFormationOrder(t)) L.push(`${p.pos.padEnd(3)} – ${p.name}`);
+    for (const p of inFormationOrder(t)) L.push(`${p.position.padEnd(3)} – ${p.name}`);
     if (t.bench.length) L.push(`Bench: ${t.bench.map((p) => p.name).join(', ')}`);
     L.push('');
   }
@@ -1122,33 +1093,65 @@ function drawTeam(g, t, x, y, w, h) {
   g.strokeRect(px + pw * 0.2, py + 6, pw * 0.6, phh * 0.14);
   g.strokeRect(px + pw * 0.2, py + phh - 6 - phh * 0.14, pw * 0.6, phh * 0.14);
 
-  for (const p of t.placed) {
-    const cx = px + (p.x / 100) * pw;
-    const cy = py + (p.y / 100) * phh;
+  for (const spot of t.spots) {
+    const cx = px + (spot.x / 100) * pw;
+    const cy = py + (spot.y / 100) * phh;
+    const clash = spot.players.length > 1;
 
-    g.beginPath();
-    g.arc(cx, cy - 6, 17, 0, Math.PI * 2);
-    g.fillStyle = t.team.color;
-    g.fill();
-    g.strokeStyle = outlineOn(t.team.color);
-    g.lineWidth = 1.5;
-    g.stroke();
+    // Overlapping discs, so a clash reads the same way in the image as on screen.
+    // Wide enough apart that both sets of initials stay legible.
+    spot.players.forEach((p, i) => {
+      const ox = cx + (i - (spot.players.length - 1) / 2) * 24;
+      g.beginPath();
+      g.arc(ox, cy - 6, 17, 0, Math.PI * 2);
+      g.fillStyle = t.team.color;
+      g.fill();
+      g.strokeStyle = clash ? '#ffc247' : outlineOn(t.team.color);
+      g.lineWidth = clash ? 2.5 : 1.5;
+      g.stroke();
+      g.fillStyle = textOn(t.team.color);
+      g.font = '800 12px "Segoe UI", system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.fillText(initials(p.name), ox, cy - 2);
+    });
 
-    g.fillStyle = textOn(t.team.color);
-    g.font = '800 12px "Segoe UI", system-ui, sans-serif';
-    g.textAlign = 'center';
-    g.fillText(initials(p.name), cx, cy - 2);
+    if (clash) {
+      // A warning triangle sitting above the cluster, drawn rather than typed so
+      // it renders the same everywhere.
+      const tx = cx + (spot.players.length * 24) / 2 + 2;
+      const ty = cy - 26;
+      g.beginPath();
+      g.moveTo(tx, ty - 7);
+      g.lineTo(tx + 8, ty + 7);
+      g.lineTo(tx - 8, ty + 7);
+      g.closePath();
+      g.fillStyle = '#ffc247';
+      g.fill();
+      g.strokeStyle = '#7a5200';
+      g.lineWidth = 1.2;
+      g.stroke();
+      g.fillStyle = '#4a3200';
+      g.font = '800 9px "Segoe UI", system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.fillText('!', tx, ty + 5);
+    }
 
-    g.font = '700 12px "Segoe UI", system-ui, sans-serif';
-    const tw = Math.min(g.measureText(p.name).width + 12, 96);
-    g.fillStyle = '#fff';
-    roundRect(g, cx - tw / 2, cy + 14, tw, 30, 4);
-    g.fill();
-    g.fillStyle = '#0d1526';
-    g.fillText(clip(g, p.name, tw - 8), cx, cy + 27);
+    let ny = cy + 14;
+    for (const p of spot.players) {
+      g.font = '700 12px "Segoe UI", system-ui, sans-serif';
+      const tw = Math.min(g.measureText(p.name).width + 12, 100);
+      g.fillStyle = clash ? '#fff4d6' : '#fff';
+      roundRect(g, cx - tw / 2, ny, tw, 17, 4);
+      g.fill();
+      if (clash) { g.strokeStyle = '#ffc247'; g.lineWidth = 1.5; g.stroke(); }
+      g.fillStyle = '#0d1526';
+      g.textAlign = 'center';
+      g.fillText(clip(g, p.name, tw - 8), cx, ny + 12);
+      ny += 19;
+    }
     g.font = '600 10px "Segoe UI", system-ui, sans-serif';
-    g.fillStyle = '#5b678a';
-    g.fillText(p.pos, cx, cy + 40);
+    g.fillStyle = clash ? '#ffc247' : '#dbe6ff';
+    g.fillText(clash ? `${spot.pos} · clash` : spot.pos, cx, ny + 9);
     g.textAlign = 'left';
   }
 

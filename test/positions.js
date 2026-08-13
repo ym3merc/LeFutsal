@@ -1,10 +1,10 @@
-// Pure-function checks for the position model. No server needed:
+// The position model: where players stand, and when they collide.
 //
 //   node test/positions.js
 
 import {
-  FORMATIONS, formationOf, inferClosestPosition, anchorCounts,
-  clampX, clampY, SNAP_RADIUS, groupOf, DEFAULT_FORMATION,
+  FORMATIONS, formationOf, POSITIONS, anchorCounts, layoutTeam, missingPositions,
+  groupOf, DEFAULT_FORMATION,
 } from '../public/formations.js';
 
 const results = [];
@@ -14,33 +14,63 @@ const ok = (label, pass, extra = '') => {
 };
 
 const eight = formationOf('8:2-3-2');
-const posAt = (x, y) => inferClosestPosition(eight, x, y).pos;
+let seq = 0;
+const player = (name, position) => ({ id: `p${seq++}`, name, position });
 
-console.log('8-a-side position inference\n');
+console.log('Placement follows the position played\n');
 
-// Dropping exactly on an anchor must return that anchor's position.
-let exact = true;
-for (const anchor of eight.anchors) {
-  if (posAt(anchor.x, anchor.y) !== anchor.pos) exact = false;
-}
-ok('every anchor infers its own position', exact);
+const full = [
+  player('Amal', 'GK'), player('Tanmay', 'LD'), player('Pratyush', 'RD'),
+  player('Sharon', 'LM'), player('Harshit', 'CM'), player('Nishant', 'RM'),
+  player('Naval', 'LF'), player('Nathan', 'RF'),
+];
+const laidOut = layoutTeam(eight, full);
 
-// Dropping near an anchor still reads as that position.
-ok('a drop near the centre circle is CM', posAt(49, 47) === 'CM', posAt(49, 47));
-ok('deep on the left of midfield is LM', posAt(24, 52) === 'LM', posAt(24, 52));
-ok('in front of the goal line is GK', posAt(52, 88) === 'GK', posAt(52, 88));
-ok('high on the right is RF', posAt(68, 18) === 'RF', posAt(68, 18));
-ok('a defensive drop on the left is LD', posAt(33, 70) === 'LD', posAt(33, 70));
+ok('a full side occupies eight separate points', laidOut.length === 8);
+ok('nobody overlaps when every position is different',
+  laidOut.every((s) => s.players.length === 1));
+ok('each player lands on their own formation slot', laidOut.every((s) => {
+  const anchor = eight.anchors.find((an) => an.pos === s.pos);
+  return anchor && anchor.x === s.x && anchor.y === s.y;
+}));
+ok('the keeper is at their own end', laidOut.find((s) => s.pos === 'GK').y === 90);
+ok('a full correct side has no gaps', missingPositions(eight, full).length === 0);
 
-// Halfway between two anchors it must pick one of them, never something else.
-const between = posAt(50, 35);                       // between CM and the forwards
-ok('a point between anchors resolves to a neighbour', ['CM', 'LF', 'RF'].includes(between), between);
+console.log('\nTwo of the same position collide');
 
-// Snapping only applies close in.
-const near = inferClosestPosition(eight, 68, 25);    // RF anchor is 65,22
-const far = inferClosestPosition(eight, 50, 60);     // no anchor nearby
-ok('a drop beside an anchor is within snap range', near.distance <= SNAP_RADIUS, `d=${near.distance.toFixed(1)}`);
-ok('a drop in open space is outside snap range', far.distance > SNAP_RADIUS, `d=${far.distance.toFixed(1)}`);
+// The scenario the app exists for: two centre backs on one team.
+const twoCBs = [player('Somya Panda', 'CB'), player('Tanmay', 'CB'), player('Amal', 'GK')];
+const clashLayout = layoutTeam(eight, twoCBs);
+const clash = clashLayout.find((s) => s.players.length > 1);
+
+ok('two centre backs land on a single point', !!clash, clash ? `${clash.players.length} players` : 'no collision');
+ok('the collision holds both of them',
+  clash && clash.players.map((p) => p.name).sort().join(' & ') === 'Somya Panda & Tanmay',
+  clash && clash.players.map((p) => p.name).join(', '));
+ok('the collision is reported as a centre back clash', clash && clash.pos === 'CB', clash && clash.pos);
+ok('2-3-2 has no centre back slot of its own, so it uses the position home',
+  clash && clash.inFormation === false
+  && clash.x === POSITIONS.CB.home.x && clash.y === POSITIONS.CB.home.y);
+ok('the keeper beside them is untouched',
+  clashLayout.find((s) => s.pos === 'GK').players.length === 1);
+
+// Splitting them fixes it — which is the advice the app gives.
+const splitA = layoutTeam(eight, [player('Somya Panda', 'CB'), player('Amal', 'GK')]);
+const splitB = layoutTeam(eight, [player('Tanmay', 'CB'), player('Sherin', 'GK')]);
+ok('one centre back per side produces no collision at all',
+  splitA.every((s) => s.players.length === 1) && splitB.every((s) => s.players.length === 1));
+
+console.log('\nFormations with room for more than one');
+
+// 4-4-2 genuinely has two centre backs, so two players is correct there.
+const backFour = formationOf('11:4-4-2');
+const twoInFourFourTwo = layoutTeam(backFour, [player('A', 'CB'), player('B', 'CB')]);
+ok('two centre backs in a 4-4-2 each get their own slot',
+  twoInFourFourTwo.length === 2 && twoInFourFourTwo.every((s) => s.players.length === 1));
+
+const threeInFourFourTwo = layoutTeam(backFour, [player('A', 'CB'), player('B', 'CB'), player('C', 'CB')]);
+const third = threeInFourFourTwo.find((s) => s.players.length > 1);
+ok('a third centre back in a 4-4-2 collides with one of them', !!third && third.players.length === 2);
 
 console.log('\nFormation shape');
 
@@ -59,24 +89,30 @@ ok('role split is 1-2-3-2',
 
 ok('the default formation is 8-a-side', formationOf(DEFAULT_FORMATION).size === 8);
 
+ok('a half-filled side reports the positions nobody covers',
+  missingPositions(eight, [player('Amal', 'GK'), player('Tanmay', 'LD')]).length === 6);
+
 let sane = true;
 const problems = [];
 for (const [key, f] of Object.entries(FORMATIONS)) {
   if (f.anchors.length !== f.size) { sane = false; problems.push(`${key} has ${f.anchors.length} anchors for ${f.size} players`); }
-  if (f.anchors.filter((a) => a.pos === 'GK').length !== 1) { sane = false; problems.push(`${key} needs exactly one GK`); }
-  // Every team attacks upward, so the keeper belongs at the bottom of the pitch.
-  const gk = f.anchors.find((a) => a.pos === 'GK');
-  if (gk.y < 60) { sane = false; problems.push(`${key} keeper is at y=${gk.y}, should be near its own goal`); }
-  for (const a of f.anchors) {
-    if (a.x < 0 || a.x > 100 || a.y < 0 || a.y > 100) { sane = false; problems.push(`${key} anchor ${a.pos} is off the pitch`); }
+  if (f.anchors.filter((an) => an.pos === 'GK').length !== 1) { sane = false; problems.push(`${key} needs exactly one GK`); }
+  const gk = f.anchors.find((an) => an.pos === 'GK');
+  if (gk.y < 60) { sane = false; problems.push(`${key} keeper is at y=${gk.y}`); }
+  for (const an of f.anchors) {
+    if (an.x < 0 || an.x > 100 || an.y < 0 || an.y > 100) { sane = false; problems.push(`${key} anchor ${an.pos} is off the pitch`); }
   }
 }
 ok(`all ${Object.keys(FORMATIONS).length} formations are well formed`, sane, problems.join('; '));
 
-console.log('\nClamping');
-ok('a drop past the left touchline is pulled back on', clampX(-40) === 6, String(clampX(-40)));
-ok('a drop past the goal line is pulled back on', clampY(140) === 95, String(clampY(140)));
-ok('a drop inside the pitch is left alone', clampX(50) === 50 && clampY(50) === 50);
+let homesOk = true;
+for (const [code, info] of Object.entries(POSITIONS)) {
+  if (!info.home || info.home.x < 5 || info.home.x > 95 || info.home.y < 5 || info.home.y > 95) {
+    homesOk = false;
+    problems.push(`${code} has no sensible home`);
+  }
+}
+ok('every position has a home on the pitch for formations that lack it', homesOk);
 
 const failed = results.filter((r) => !r).length;
 console.log(`\n${results.length - failed}/${results.length} checks passed`);

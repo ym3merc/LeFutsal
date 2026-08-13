@@ -4,28 +4,31 @@
 // resize. Every team attacks UPWARD: y = 100 is its own goal line, y = 0 is the
 // opposition goal. That means low x is the team's left, so LD/LM/LF sit at x < 50.
 
+// `home` is where a position naturally stands when the chosen formation has no
+// slot of its own for it. Two centre backs in a 2-3-2 both go to the centre of
+// defence and land on top of each other, which is exactly the clash we want seen.
 export const POSITIONS = {
-  GK:  { label: 'Goalkeeper',        short: 'GK',  group: 'goalkeeper' },
+  GK:  { label: 'Goalkeeper',        short: 'GK',  group: 'goalkeeper', home: { x: 50, y: 90 } },
 
-  LD:  { label: 'Left Defender',     short: 'LD',  group: 'defender' },
-  RD:  { label: 'Right Defender',    short: 'RD',  group: 'defender' },
-  CB:  { label: 'Centre Back',       short: 'CB',  group: 'defender' },
-  LB:  { label: 'Left Back',         short: 'LB',  group: 'defender' },
-  RB:  { label: 'Right Back',        short: 'RB',  group: 'defender' },
-  LWB: { label: 'Left Wing Back',    short: 'LWB', group: 'defender' },
-  RWB: { label: 'Right Wing Back',   short: 'RWB', group: 'defender' },
+  LB:  { label: 'Left Back',         short: 'LB',  group: 'defender',   home: { x: 18, y: 72 } },
+  LD:  { label: 'Left Defender',     short: 'LD',  group: 'defender',   home: { x: 35, y: 72 } },
+  CB:  { label: 'Centre Back',       short: 'CB',  group: 'defender',   home: { x: 50, y: 74 } },
+  RD:  { label: 'Right Defender',    short: 'RD',  group: 'defender',   home: { x: 65, y: 72 } },
+  RB:  { label: 'Right Back',        short: 'RB',  group: 'defender',   home: { x: 82, y: 72 } },
+  LWB: { label: 'Left Wing Back',    short: 'LWB', group: 'defender',   home: { x: 12, y: 60 } },
+  RWB: { label: 'Right Wing Back',   short: 'RWB', group: 'defender',   home: { x: 88, y: 60 } },
 
-  CDM: { label: 'Defensive Mid',     short: 'CDM', group: 'midfielder' },
-  LM:  { label: 'Left Midfielder',   short: 'LM',  group: 'midfielder' },
-  CM:  { label: 'Centre Midfielder', short: 'CM',  group: 'midfielder' },
-  RM:  { label: 'Right Midfielder',  short: 'RM',  group: 'midfielder' },
-  CAM: { label: 'Attacking Mid',     short: 'CAM', group: 'midfielder' },
+  CDM: { label: 'Defensive Mid',     short: 'CDM', group: 'midfielder', home: { x: 50, y: 60 } },
+  LM:  { label: 'Left Midfielder',   short: 'LM',  group: 'midfielder', home: { x: 22, y: 48 } },
+  CM:  { label: 'Centre Midfielder', short: 'CM',  group: 'midfielder', home: { x: 50, y: 48 } },
+  RM:  { label: 'Right Midfielder',  short: 'RM',  group: 'midfielder', home: { x: 78, y: 48 } },
+  CAM: { label: 'Attacking Mid',     short: 'CAM', group: 'midfielder', home: { x: 50, y: 34 } },
 
-  LF:  { label: 'Left Forward',      short: 'LF',  group: 'forward' },
-  RF:  { label: 'Right Forward',     short: 'RF',  group: 'forward' },
-  LW:  { label: 'Left Wing',         short: 'LW',  group: 'forward' },
-  RW:  { label: 'Right Wing',        short: 'RW',  group: 'forward' },
-  ST:  { label: 'Striker',           short: 'ST',  group: 'forward' },
+  LW:  { label: 'Left Wing',         short: 'LW',  group: 'forward',    home: { x: 14, y: 26 } },
+  LF:  { label: 'Left Forward',      short: 'LF',  group: 'forward',    home: { x: 35, y: 22 } },
+  ST:  { label: 'Striker',           short: 'ST',  group: 'forward',    home: { x: 50, y: 18 } },
+  RF:  { label: 'Right Forward',     short: 'RF',  group: 'forward',    home: { x: 65, y: 22 } },
+  RW:  { label: 'Right Wing',        short: 'RW',  group: 'forward',    home: { x: 86, y: 26 } },
 };
 
 export const POSITION_CODES = Object.keys(POSITIONS);
@@ -119,34 +122,62 @@ export const DEFAULT_FORMATION = '8:2-3-2';
 export const FORMATION_KEYS = Object.keys(FORMATIONS);
 export const formationOf = (key) => FORMATIONS[key] ?? FORMATIONS[DEFAULT_FORMATION];
 
-/** Keep a dropped player inside the playable area so no marker hangs off an edge. */
-export const clampX = (x) => Math.min(94, Math.max(6, x));
-export const clampY = (y) => Math.min(95, Math.max(5, y));
-
-/**
- * Work out which football position a point on the pitch represents, by finding
- * the nearest anchor in the team's formation. This is what turns "dropped here"
- * into "Right Forward".
- */
-export function inferClosestPosition(formation, x, y) {
-  let best = formation.anchors[0];
-  let bestDistSq = Infinity;
-  for (const anchor of formation.anchors) {
-    const distSq = (anchor.x - x) ** 2 + (anchor.y - y) ** 2;
-    if (distSq < bestDistSq) {
-      bestDistSq = distSq;
-      best = anchor;
-    }
-  }
-  return { pos: best.pos, anchor: best, distance: Math.sqrt(bestDistSq) };
-}
-
-/** Inside this radius of an anchor a drop settles onto it exactly. */
-export const SNAP_RADIUS = 9;
-
 /** How many players each formation expects in a given position. */
 export function anchorCounts(formation) {
   const counts = {};
   for (const anchor of formation.anchors) counts[anchor.pos] = (counts[anchor.pos] ?? 0) + 1;
   return counts;
+}
+
+/**
+ * Work out where each player stands, from the position they play — nobody is
+ * positioned by hand.
+ *
+ * A formation may hold several slots for one position (4-4-2 has two centre
+ * backs), so those are handed out one per player. Once the slots for a position
+ * run out, or the formation has none at all, everyone left with that position
+ * lands on the same point and is drawn stacked. That collision IS the warning:
+ * it means the side is carrying more of one position than it can field.
+ *
+ * Returns one entry per occupied point, in formation order.
+ */
+export function layoutTeam(formation, players) {
+  const byPosition = new Map();
+  for (const player of players) {
+    if (!byPosition.has(player.position)) byPosition.set(player.position, []);
+    byPosition.get(player.position).push(player);
+  }
+
+  const spots = [];
+  for (const [pos, group] of byPosition) {
+    const slots = formation.anchors.filter((a) => a.pos === pos);
+    const fallback = POSITIONS[pos]?.home ?? { x: 50, y: 50 };
+
+    group.forEach((player, i) => {
+      // One player per slot while slots last; everyone after piles onto the last
+      // one, or onto the position's natural home when the formation has no slot.
+      const slot = slots[i] ?? slots[slots.length - 1] ?? fallback;
+      const point = spots.find((s) => s.x === slot.x && s.y === slot.y);
+      if (point) point.players.push(player);
+      else spots.push({ pos, x: slot.x, y: slot.y, inFormation: slots.length > 0, players: [player] });
+    });
+  }
+
+  const order = (s) => {
+    const i = formation.anchors.findIndex((a) => a.pos === s.pos);
+    return i === -1 ? formation.anchors.length : i;
+  };
+  return spots.sort((a, b) => order(a) - order(b));
+}
+
+/** Positions the formation asks for that nobody on this side is covering. */
+export function missingPositions(formation, players) {
+  const have = {};
+  for (const p of players) have[p.position] = (have[p.position] ?? 0) + 1;
+  const gaps = [];
+  for (const [pos, want] of Object.entries(anchorCounts(formation))) {
+    const short = want - (have[pos] ?? 0);
+    if (short > 0) gaps.push({ pos, count: short });
+  }
+  return gaps;
 }

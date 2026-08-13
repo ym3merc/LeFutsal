@@ -7,10 +7,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server as SocketServer } from 'socket.io';
 
-import {
-  FORMATIONS, DEFAULT_FORMATION, formationOf, POSITIONS,
-  inferClosestPosition, clampX, clampY, SNAP_RADIUS, groupOf,
-} from './public/formations.js';
+import { FORMATIONS, DEFAULT_FORMATION, formationOf, POSITIONS } from './public/formations.js';
 import { TEAM_COLORS, isTeamColor } from './public/teams.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -117,54 +114,31 @@ function loadState() {
       // longer offered; snap those to the nearest palette entry.
       if (!isTeamColor(merged.teams[t].color)) merged.teams[t].color = base.teams[t].color;
     }
-    if (migrateSlots(merged.players, merged.teams)) {
-      console.log('[state] migrated saved lineup from slots to pitch coordinates');
-    }
     return merged;
   } catch {
     return defaultState();
   }
 }
 
+/**
+ * A player is a name, the position they play, and which side they are on.
+ * Where they stand is never stored — it follows from the position and the
+ * team's formation, so the same squad always draws the same way.
+ */
 function normalisePlayer(p) {
   if (!p || typeof p.name !== 'string') return null;
-  const onPitch = Number.isFinite(p.x) && Number.isFinite(p.y);
+  // Older saves carried `preferred` (the position) plus `pos`/`x`/`y` (where they
+  // had been dragged). The position is the part worth keeping.
+  const position = [p.position, p.preferred, p.pos].find((c) => POSITIONS[c]) ?? 'CM';
   return {
     id: String(p.id || newId()),
     name: p.name.slice(0, 40),
-    // What they like to play. Separate from `pos`, which is where they actually are.
-    preferred: POSITIONS[p.preferred] ? p.preferred : null,
+    position,
     team: p.team === 'A' || p.team === 'B' ? p.team : null,
-    x: onPitch ? clampX(p.x) : null,
-    y: onPitch ? clampY(p.y) : null,
-    pos: onPitch && POSITIONS[p.pos] ? p.pos : null,
+    benched: p.benched === true,
     revision: Number.isInteger(p.revision) ? p.revision : 1,
     addedBy: typeof p.addedBy === 'string' ? p.addedBy : '',
-    // carried only long enough for loadState to migrate it away
-    slot: typeof p.slot === 'string' ? p.slot : undefined,
   };
-}
-
-/**
- * Boards saved by the previous build pinned players to named slots. Coordinates
- * replaced slots, so drop each of those players onto a free anchor instead.
- */
-function migrateSlots(players, teams) {
-  const needsMigration = players.some((p) => p.slot !== undefined);
-  for (const p of players) {
-    if (p.slot !== undefined && p.team && p.x == null) {
-      const formation = formationOf(teams[p.team].formation);
-      const taken = players.filter((o) => o.team === p.team && o.x != null).length;
-      const anchor = formation.anchors[taken];
-      if (anchor) {
-        p.x = anchor.x;
-        p.y = anchor.y;
-        p.pos = anchor.pos;
-      }
-    }
-    delete p.slot;
-  }
-  return needsMigration;
 }
 
 let saveTimer = null;
@@ -316,19 +290,7 @@ function findPlayer(id) {
   return state.players.find((p) => p.id === id) || null;
 }
 
-const onPitch = (teamId) => state.players.filter((p) => p.team === teamId && p.x != null);
-
-/**
- * A new formation moves the anchors, so everyone standing on that pitch may now
- * be closest to a different position. Their coordinates don't change — only the
- * name for where they're standing.
- */
-function reinferPositions(teamId) {
-  const formation = formationOf(state.teams[teamId].formation);
-  for (const p of onPitch(teamId)) {
-    p.pos = inferClosestPosition(formation, p.x, p.y).pos;
-  }
-}
+const onPitch = (teamId) => state.players.filter((p) => p.team === teamId && !p.benched);
 
 const OPS = {
   'player:add'(op, user) {
@@ -338,14 +300,13 @@ const OPS = {
     if (state.players.some((p) => normName(p.name) === normName(name))) {
       throw new Error(`"${name}" is already on the list.`);
     }
+    if (!POSITIONS[op.position]) throw new Error('Pick the position this player plays.');
     state.players.push({
       id: newId(),
       name,
-      preferred: POSITIONS[op.preferred] ? op.preferred : null,
+      position: op.position,
       team: null,
-      x: null,
-      y: null,
-      pos: null,
+      benched: false,
       revision: 1,
       addedBy: user.name,
     });
@@ -355,14 +316,12 @@ const OPS = {
   'player:restore'(op) {
     const p = normalisePlayer(op.player);
     if (!p) throw new Error('Nothing to restore.');
-    delete p.slot;
     if (state.players.some((o) => normName(o.name) === normName(p.name))) {
       throw new Error(`"${p.name}" is already on the list.`);
     }
-    if (p.team && p.x != null && onPitch(p.team).length >= formationOf(state.teams[p.team].formation).size) {
-      p.x = null;
-      p.y = null;
-      p.pos = null;
+    // The side may have filled up while the toast was on screen.
+    if (p.team && !p.benched && onPitch(p.team).length >= formationOf(state.teams[p.team].formation).size) {
+      p.benched = true;
     }
     state.players.push(p);
   },
@@ -378,11 +337,13 @@ const OPS = {
     p.name = name;
   },
 
+  /** Change the position someone plays; the pitch redraws itself around it. */
   'player:position'(op) {
     const p = findPlayer(op.id);
     if (!p) throw new Error('That player is gone.');
-    if (op.preferred !== null && !POSITIONS[op.preferred]) throw new Error('Unknown position.');
-    p.preferred = op.preferred;
+    if (!POSITIONS[op.position]) throw new Error('Unknown position.');
+    p.position = op.position;
+    p.revision += 1;
   },
 
   'player:remove'(op) {
@@ -392,47 +353,32 @@ const OPS = {
     return { removed: p };
   },
 
-  /** Send a player to a team's bench, or back to the squad list when team is null. */
-  'player:assign'(op) {
-    const p = findPlayer(op.id);
-    if (!p) throw new Error('That player is gone.');
-    p.team = op.team === 'A' || op.team === 'B' ? op.team : null;
-    p.x = null;
-    p.y = null;
-    p.pos = null;
-    p.revision += 1;
-  },
-
   /**
-   * Drop a player anywhere on a team's pitch. Their football position is worked
-   * out from where they landed, and a drop close to an anchor settles onto it.
+   * Put a player on a side, on the bench, or back in the squad list. Where they
+   * stand on the pitch is not part of this — that follows from their position.
    */
-  'player:place'(op) {
+  'player:assign'(op) {
     const p = findPlayer(op.id);
     if (!p) throw new Error('That player is gone.');
 
     const team = op.team === 'A' || op.team === 'B' ? op.team : null;
-    if (!team) throw new Error('Unknown team.');
-    if (!Number.isFinite(op.x) || !Number.isFinite(op.y)) throw new Error('That drop went off the pitch.');
-
-    const formation = formationOf(state.teams[team].formation);
-    const alreadyThere = p.team === team && p.x != null;
-    if (!alreadyThere && onPitch(team).length >= formation.size) {
-      throw new Error(`${state.teams[team].name} already has ${formation.size} players on the pitch.`);
+    if (!team) {
+      p.team = null;
+      p.benched = false;
+      p.revision += 1;
+      return;
     }
 
-    let x = clampX(op.x);
-    let y = clampY(op.y);
-    const near = inferClosestPosition(formation, x, y);
-    if (near.distance <= SNAP_RADIUS) {
-      x = near.anchor.x;
-      y = near.anchor.y;
+    const benched = op.benched === true;
+    if (!benched) {
+      const formation = formationOf(state.teams[team].formation);
+      const alreadyPlaying = p.team === team && !p.benched;
+      if (!alreadyPlaying && onPitch(team).length >= formation.size) {
+        throw new Error(`${state.teams[team].name} already has ${formation.size} players.`);
+      }
     }
-
     p.team = team;
-    p.x = x;
-    p.y = y;
-    p.pos = near.pos;
+    p.benched = benched;
     p.revision += 1;
   },
 
@@ -458,11 +404,10 @@ const OPS = {
       const standing = onPitch(op.team);
       if (standing.length > formation.size) {
         throw new Error(
-          `${t.name} has ${standing.length} players on the pitch — ${formation.sideLabel} only holds ${formation.size}.`,
+          `${t.name} has ${standing.length} players — ${formation.sideLabel} only holds ${formation.size}.`,
         );
       }
       t.formation = op.formation;
-      reinferPositions(op.team);
     }
   },
 
@@ -472,63 +417,64 @@ const OPS = {
     }
   },
 
-  /** Put waiting players onto free anchors, preferred position first. */
-  'lineup:auto'() {
-    const pool = state.players.filter((p) => p.x == null);
-    if (!pool.length) throw new Error('Everyone is already on a pitch.');
-
-    // Free anchors per team: the ones nobody is standing on yet.
-    const byTeam = {};
-    for (const teamId of ['A', 'B']) {
-      const formation = formationOf(state.teams[teamId].formation);
-      const remaining = {};
-      for (const p of onPitch(teamId)) remaining[p.pos] = (remaining[p.pos] ?? 0) + 1;
-      byTeam[teamId] = formation.anchors.filter((anchor) => {
-        if (remaining[anchor.pos] > 0) { remaining[anchor.pos] -= 1; return false; }
-        return true;
-      }).map((anchor) => ({ teamId, anchor }));
-    }
-    if (!byTeam.A.length && !byTeam.B.length) throw new Error('There are no free spots on either pitch.');
-
-    // Alternate sides so the two teams fill up evenly.
-    const queue = [];
-    let flip = 0;
-    while (byTeam.A.length || byTeam.B.length) {
-      const side = flip++ % 2 === 0 ? 'A' : 'B';
-      const next = byTeam[side].shift() || byTeam[side === 'A' ? 'B' : 'A'].shift();
-      if (next) queue.push(next);
+  /**
+   * Split the squad so the same position never piles up on one side.
+   *
+   * Players are dealt position by position, alternating teams, which is the
+   * whole point of the app: two centre backs end up one each rather than both
+   * in the same defence. Within a position the side with fewer players goes
+   * first, so the squads stay level too.
+   */
+  'lineup:auto'(op) {
+    const everyone = op?.all === true;
+    const pool = everyone ? [...state.players] : state.players.filter((p) => !p.team);
+    if (!pool.length) {
+      throw new Error(everyone ? 'There is nobody to sort.' : 'Everyone already has a team.');
     }
 
-    const used = new Set();
-    const pick = (test) => {
-      const found = pool.find((p) => !used.has(p.id) && test(p));
-      if (found) used.add(found.id);
-      return found;
+    if (everyone) for (const p of state.players) { p.team = null; p.benched = false; }
+
+    const size = {
+      A: formationOf(state.teams.A.formation).size,
+      B: formationOf(state.teams.B.formation).size,
     };
+    const count = (t) => state.players.filter((p) => p.team === t && !p.benched).length;
 
-    for (const { teamId, anchor } of queue) {
-      const wantGroup = groupOf(anchor.pos);
-      const p =
-        pick((x) => x.preferred === anchor.pos) ||
-        pick((x) => x.preferred && groupOf(x.preferred) === wantGroup) ||
-        pick((x) => wantGroup !== 'goalkeeper' && x.preferred !== 'GK') ||
-        pick(() => true);
-      if (!p) break;
-      p.team = teamId;
-      p.x = anchor.x;
-      p.y = anchor.y;
-      p.pos = anchor.pos;
-      p.revision += 1;
+    const byPosition = new Map();
+    for (const p of pool) {
+      if (!byPosition.has(p.position)) byPosition.set(p.position, []);
+      byPosition.get(p.position).push(p);
+    }
+
+    for (const group of byPosition.values()) {
+      for (const p of group) {
+        // Whichever side has fewer players takes the next one of this position.
+        const preferred = count('A') <= count('B') ? 'A' : 'B';
+        const other = preferred === 'A' ? 'B' : 'A';
+        const target = count(preferred) < size[preferred] ? preferred
+          : count(other) < size[other] ? other
+          : null;
+
+        if (target) {
+          p.team = target;
+          p.benched = false;
+        } else {
+          // Both sides are full; the rest are substitutes for the smaller bench.
+          const benchA = state.players.filter((x) => x.team === 'A' && x.benched).length;
+          const benchB = state.players.filter((x) => x.team === 'B' && x.benched).length;
+          p.team = benchA <= benchB ? 'A' : 'B';
+          p.benched = true;
+        }
+        p.revision += 1;
+      }
     }
   },
 
-  /** Clear both pitches, keep the squad. */
+  /** Clear both sides, keep the squad. */
   'lineup:clear'() {
     for (const p of state.players) {
       p.team = null;
-      p.x = null;
-      p.y = null;
-      p.pos = null;
+      p.benched = false;
       p.revision += 1;
     }
   },
@@ -595,20 +541,6 @@ io.on('connection', (socket) => {
       x: c.x,
       y: c.y,
       pane: String(c.pane || '').slice(0, 16),
-    });
-  });
-
-  // Ephemeral drag preview so others watch the marker move. Never persisted —
-  // only the drop that ends the drag becomes a real change.
-  socket.on('drag', (d) => {
-    if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return;
-    socket.broadcast.emit('drag', {
-      playerId: typeof d.playerId === 'string' ? d.playerId : null,
-      team: d.team === 'A' || d.team === 'B' ? d.team : null,
-      x: clampX(d.x),
-      y: clampY(d.y),
-      pos: POSITIONS[d.pos] ? d.pos : null,
-      by: user.uid,
     });
   });
 

@@ -299,12 +299,46 @@ button, input, select, textarea { font: inherit; color: inherit; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px;
 }
 .slot .plate .ps { font-size: 10px; color: #5b678a; font-weight: 600; letter-spacing: .3px; }
-.slot.dupe .plate { box-shadow: 0 0 0 2px var(--warn), 0 2px 5px rgba(0, 0, 0, .3); }
-.slot.dupe .shirt-box::after {
-  content: ''; position: absolute; inset: -3px; border-radius: 50%;
-  border: 2px solid var(--warn); pointer-events: none;
-}
 .pitch.drop-hot { box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .75); }
+
+/* ── two or more players trying to stand in the same position ──────────── */
+.slot.stack { width: calc(var(--card-w) + 26px); cursor: default; }
+.stack-shirts { position: relative; display: flex; align-items: center; justify-content: center; }
+.stack-shirt { display: block; margin-left: -22px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .45)); }
+.stack-shirt:first-child { margin-left: 0; }
+
+.stack-badge {
+  position: absolute; top: -9px; right: -2px; display: flex; align-items: center; gap: 1px;
+  background: #2a1c00; border: 1.5px solid var(--warn); border-radius: 999px;
+  padding: 1px 5px 1px 2px; line-height: 1;
+}
+.stack-badge b { font-size: 10px; font-weight: 800; color: var(--warn); }
+
+.slot.stack .stack-plates { margin-top: 4px; width: 100%; display: flex; flex-direction: column; gap: 2px; }
+.slot.stack .plate {
+  margin: 0; background: #fff6e0; border: 1.5px solid var(--warn);
+  border-radius: 5px; text-align: center; padding: 2px; cursor: grab;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, .3);
+}
+.slot.stack .plate .nm {
+  font-size: 11px; font-weight: 700; color: #3a2600; line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px;
+}
+.slot.stack .plate:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.stack-tag {
+  margin-top: 3px; font-size: 9.5px; font-weight: 800; letter-spacing: .4px;
+  color: #3a2600; background: var(--warn); border-radius: 4px; padding: 1px 6px;
+}
+
+/* a gentle pulse so the clash catches the eye without shouting */
+.slot.stack.conflict .stack-shirts::before {
+  content: ''; position: absolute; inset: -7px -3px; border-radius: 40px;
+  border: 2px solid var(--warn); animation: clashPulse 2s ease-in-out infinite;
+}
+@keyframes clashPulse {
+  0%, 100% { opacity: .55; transform: scale(1); }
+  50%      { opacity: 1;   transform: scale(1.04); }
+}
 .slot .flag {
   position: absolute; top: -6px; right: -4px; width: 16px; height: 16px; border-radius: 50%;
   background: var(--warn); color: #3a2600; font-size: 11px; font-weight: 800;
@@ -326,7 +360,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* status line under each team heading */
 .team-status { padding: 6px 12px 8px; font-size: 12.5px; font-weight: 600; color: var(--text-faint); }
 .team-status.good { color: var(--accent); }
-.team-status.warn { color: var(--warn); }
+.team-status.warn { color: var(--text-dim); }
+.team-status.clash { color: var(--warn); font-weight: 700; }
 
 /* bench under each pitch */
 .bench { padding: 8px 10px; border-top: 1px solid var(--line); min-height: 56px; }
@@ -381,11 +416,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .musing-next:hover { color: var(--accent); }
 
-/* someone else on this team plays the same position in real life */
-.clash-dot { margin-left: 3px; font-size: 9px; vertical-align: 1px; }
-.slot.pref-clash .plate { box-shadow: 0 0 0 2px #a78bfa, 0 2px 5px rgba(0, 0, 0, .3); }
-.slot.dupe.pref-clash .plate { box-shadow: 0 0 0 2px var(--warn), 0 0 0 4px #a78bfa, 0 2px 5px rgba(0, 0, 0, .3); }
-
 .activity {
   margin-top: auto; padding: 10px 12px; border-top: 1px solid var(--line);
   font-size: 11.5px; color: var(--text-faint);
@@ -428,6 +458,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .ctx-item:hover, .ctx-item:focus-visible { background: var(--panel-2); }
 .ctx-item.danger { color: var(--danger); }
+
+/* change the position someone plays — this is what moves them on the pitch */
+.ctx-sub {
+  padding: 8px 9px 4px; margin-top: 4px; border-top: 1px solid var(--line);
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: .7px;
+  color: var(--text-faint); font-weight: 800;
+}
+.pos-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; padding: 0 6px 6px; }
+.pos-chip {
+  border: 0; border-radius: 6px; padding: 5px 0; cursor: pointer;
+  font-size: 10.5px; font-weight: 800; opacity: .55;
+}
+.pos-chip:hover { opacity: 1; }
+.pos-chip.current { opacity: 1; box-shadow: 0 0 0 2px var(--accent); }
 
 .toast-undo {
   background: none; border: 0; color: var(--accent); font-weight: 700;

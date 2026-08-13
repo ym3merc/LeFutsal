@@ -89,15 +89,22 @@ try {
   const listener = sockets[5];
   const heard = new Promise((r) => listener.once('state', r));
   const name = `Sub-${Date.now().toString().slice(-5)}`;
-  sockets[0].emit('op', { type: 'player:add', name, preferred: 'ST' });
+  sockets[0].emit('op', { type: 'player:add', name, position: 'ST' });
   const s1 = await Promise.race([heard, new Promise((r) => setTimeout(() => r(null), 3000))]);
   ok('an edit by one person reaches the others', !!s1 && s1.players.some((p) => p.name === name));
 
-  // 6 — duplicate names are refused
-  const dup = await new Promise((r) => sockets[3].emit('op', { type: 'player:add', name: name.toUpperCase() }, r));
-  ok('duplicate player names are refused', !!dup?.error, dup?.error);
+  // 6 — duplicate names are refused (pass a position, or this would trip the
+  // position check instead and pass for the wrong reason)
+  const dup = await new Promise((r) =>
+    sockets[3].emit('op', { type: 'player:add', name: name.toUpperCase(), position: 'CM' }, r));
+  ok('duplicate player names are refused', dup?.error?.includes('already on the list'), dup?.error);
 
-  // 7 — tidy up the player this test added
+  // 7 — a player with no position cannot be added, since position is what places them
+  const noPos = await new Promise((r) =>
+    sockets[2].emit('op', { type: 'player:add', name: `NoPos-${Date.now().toString().slice(-4)}` }, r));
+  ok('a player without a position is refused', !!noPos?.error, noPos?.error);
+
+  // 8 — tidy up the player this test added
   const st = await new Promise((r) => sockets[0].once('state', r) && sockets[0].emit('op', { type: 'meta:set', venue: '' }));
   const added = st.players.find((p) => p.name === name);
   if (added) await new Promise((r) => sockets[0].emit('op', { type: 'player:remove', id: added.id }, r));

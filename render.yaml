@@ -1,0 +1,33 @@
+# Render blueprint. With this file in the repo, Render configures the service
+# itself — you only have to supply the access code.
+#
+#   Render → New → Blueprint → pick this repo → set ACCESS_CODE → Apply
+#
+# To keep the team sheet between restarts, change `plan: free` to `plan: starter`
+# and uncomment the disk block at the bottom. On the free plan the service sleeps
+# after ~15 minutes idle and its filesystem is rebuilt on wake, so the board resets.
+
+services:
+  - type: web
+    name: weekly-football-lineup
+    runtime: node
+    plan: free
+    region: singapore          # closest to India; also: oregon, frankfurt, ohio, virginia
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ACCESS_CODE       # the code you paste in the group chat
+        sync: false            # prompted for on deploy, never stored in git
+      - key: SESSION_SECRET    # Render generates a strong random value
+        generateValue: true
+      - key: MAX_USERS
+        value: "16"
+
+    # Uncomment together with `plan: starter` so the lineup survives a restart.
+    # disk:
+    #   name: lineup-data
+    #   mountPath: /opt/render/project/src/data
+    #   sizeGB: 1

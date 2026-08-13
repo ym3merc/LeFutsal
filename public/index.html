@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0b1220" />
+<title>Weekly Football — Team Sheet</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9A%BD%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<!-- ─────────────────────────────────────────────────────────── login gate -->
+<div id="gate" class="gate" hidden>
+  <form class="gate-card" id="loginForm" autocomplete="off">
+    <div class="gate-badge">⚽</div>
+    <h1>Weekly Football</h1>
+    <p class="gate-sub">Enter the access code that was shared in the group.</p>
+
+    <label class="field">
+      <span>Your name</span>
+      <input id="loginName" name="name" placeholder="e.g. Somya" maxlength="24" required />
+    </label>
+
+    <label class="field">
+      <span>Access code</span>
+      <input id="loginCode" name="code" placeholder="XXXX-XXXX" maxlength="20" required
+             autocapitalize="characters" spellcheck="false" />
+    </label>
+
+    <p class="gate-error" id="loginError" hidden></p>
+    <button class="btn btn-primary btn-block" type="submit">Join the team sheet</button>
+    <p class="gate-foot">Up to <strong id="gateMax">16</strong> people can edit at the same time.</p>
+  </form>
+</div>
+
+<!-- ────────────────────────────────────────────────────────────── the app -->
+<div id="app" class="app" hidden>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-ball">⚽</span>
+      <div class="brand-text">
+        <input id="metaTitle" class="ghost-input title" maxlength="40" aria-label="Match title" />
+        <div class="meta-row">
+          <input id="metaDate" class="ghost-input" type="date" aria-label="Date" />
+          <input id="metaTime" class="ghost-input time" type="time" aria-label="Kick-off time" />
+          <input id="metaVenue" class="ghost-input venue" placeholder="Add venue" maxlength="40" aria-label="Venue" />
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="presence" id="presence" title="People editing right now"></div>
+      <div class="topbar-actions">
+        <button class="btn btn-ghost" id="btnAuto" title="Fill empty spots by preferred position">Auto-fill</button>
+        <button class="btn btn-ghost" id="btnMenu" aria-haspopup="true">⋯</button>
+        <button class="btn btn-whatsapp" id="btnShare">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.25-1.38a9.9 9.9 0 0 0 4.79 1.22h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2Zm0 18.15h-.01a8.2 8.2 0 0 1-4.19-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.17 8.17 0 0 1-1.26-4.38c0-4.54 3.7-8.23 8.25-8.23 2.2 0 4.27.86 5.83 2.42a8.19 8.19 0 0 1 2.41 5.82c0 4.54-3.7 8.23-8.24 8.23Zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.16.24-.64.8-.79.97-.14.16-.29.18-.54.06-.25-.13-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.01-.38.11-.5.11-.11.25-.29.37-.43.13-.15.17-.25.25-.41.08-.17.04-.31-.02-.43-.06-.12-.56-1.34-.76-1.84-.2-.48-.4-.42-.56-.43h-.48c-.16 0-.43.06-.65.31-.22.25-.86.84-.86 2.05s.88 2.38 1 2.54c.12.17 1.73 2.64 4.19 3.7.59.25 1.04.4 1.4.52.59.19 1.12.16 1.54.1.47-.07 1.47-.6 1.68-1.18.21-.58.21-1.07.14-1.18-.06-.11-.22-.17-.47-.29Z"/></svg>
+          Share
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="menu-sheet" id="menuSheet" hidden>
+    <button class="menu-item" data-menu="clear">Clear the pitch <small>keep everyone on the squad list</small></button>
+    <button class="menu-item" data-menu="png">Download pitch image <small>PNG, good for the group chat</small></button>
+    <button class="menu-item danger" data-menu="reset">Reset the week <small>remove all players</small></button>
+    <button class="menu-item" data-menu="logout">Sign out</button>
+  </div>
+
+  <main class="layout">
+
+    <!-- ── squad -->
+    <aside class="panel squad">
+      <div class="panel-head">
+        <h2>Squad</h2>
+        <span class="chip" id="squadCount">0</span>
+      </div>
+
+      <form class="add-form" id="addForm" autocomplete="off">
+        <input id="addName" placeholder="Add a player…" maxlength="40" aria-label="Player name" />
+        <select id="addPos" aria-label="Preferred position"></select>
+        <button class="btn btn-primary" type="submit" aria-label="Add player">Add</button>
+      </form>
+      <p class="form-error" id="addError" hidden></p>
+
+      <div class="pool" id="pool" data-drop="pool">
+        <p class="empty" id="poolEmpty">Nobody waiting — everyone is on a pitch.</p>
+      </div>
+    </aside>
+
+    <!-- ── pitches -->
+    <section class="pitches-wrap">
+      <div class="view-switch" role="tablist">
+        <button class="vs-btn is-active" data-view="both" role="tab">Both teams</button>
+        <button class="vs-btn" data-view="A" role="tab">Team A</button>
+        <button class="vs-btn" data-view="B" role="tab">Team B</button>
+      </div>
+      <div class="pitches" id="pitches" data-view="both"></div>
+    </section>
+
+    <!-- ── balance -->
+    <aside class="panel balance">
+      <div class="panel-head">
+        <h2>Balance</h2>
+        <span class="chip" id="warnCount">0</span>
+      </div>
+      <div id="warnings" class="warnings"></div>
+      <div id="roleTable" class="role-table"></div>
+      <div class="activity" id="activity"></div>
+    </aside>
+  </main>
+
+  <div class="ctx-menu" id="ctxMenu" role="menu" hidden></div>
+  <div class="cursors" id="cursors" aria-hidden="true"></div>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+</div>
+
+<!-- ─────────────────────────────────────────────────────── share dialog -->
+<dialog id="shareDialog" class="dialog">
+  <h3>Send the team sheet</h3>
+  <textarea id="shareText" rows="16" readonly aria-label="Team sheet message"></textarea>
+  <div class="dialog-actions">
+    <button class="btn btn-ghost" id="btnCopy">Copy text</button>
+    <button class="btn btn-ghost" id="btnPng">Download image</button>
+    <a class="btn btn-whatsapp" id="btnWa" target="_blank" rel="noopener">Open WhatsApp</a>
+    <button class="btn btn-ghost" id="btnCloseShare">Close</button>
+  </div>
+  <p class="dialog-note">WhatsApp opens with the message ready — pick your group and hit send.</p>
+</dialog>
+
+<script src="/socket.io/socket.io.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

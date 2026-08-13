@@ -1,0 +1,22 @@
+{
+  "name": "weekly-football-lineup",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Live-collaborative team sheet for a weekly football game",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node test/positions.js && node test/capacity.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.3"
+  }
+}

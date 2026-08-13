@@ -11,6 +11,7 @@ import {
   FORMATIONS, DEFAULT_FORMATION, formationOf, POSITIONS,
   inferClosestPosition, clampX, clampY, SNAP_RADIUS, groupOf,
 } from './public/formations.js';
+import { TEAM_COLORS, isTeamColor } from './public/teams.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, 'data');
@@ -79,8 +80,8 @@ function defaultState() {
       venue: '',
     },
     teams: {
-      A: { id: 'A', name: 'Reds', color: '#e11d48', formation: DEFAULT_FORMATION },
-      B: { id: 'B', name: 'Blues', color: '#2563eb', formation: DEFAULT_FORMATION },
+      A: { id: 'A', name: 'Red', color: TEAM_COLORS[0].hex, formation: DEFAULT_FORMATION },
+      B: { id: 'B', name: 'Blue', color: TEAM_COLORS[3].hex, formation: DEFAULT_FORMATION },
     },
     players: [],
     updatedAt: Date.now(),
@@ -112,6 +113,9 @@ function loadState() {
     };
     for (const t of ['A', 'B']) {
       if (!FORMATIONS[merged.teams[t].formation]) merged.teams[t].formation = base.teams[t].formation;
+      // Boards saved before the palette existed may hold a shade that is no
+      // longer offered; snap those to the nearest palette entry.
+      if (!isTeamColor(merged.teams[t].color)) merged.teams[t].color = base.teams[t].color;
     }
     if (migrateSlots(merged.players, merged.teams)) {
       console.log('[state] migrated saved lineup from slots to pitch coordinates');
@@ -440,7 +444,14 @@ const OPS = {
       if (name.length < 1) throw new Error('Team name cannot be empty.');
       t.name = name;
     }
-    if (typeof op.color === 'string' && /^#[0-9a-f]{6}$/i.test(op.color)) t.color = op.color;
+    if (typeof op.color === 'string') {
+      if (!isTeamColor(op.color)) throw new Error('That is not one of the team colours.');
+      const other = op.team === 'A' ? state.teams.B : state.teams.A;
+      if (other.color.toLowerCase() === op.color.toLowerCase()) {
+        throw new Error(`${other.name} is already wearing that — the two sides need different colours.`);
+      }
+      t.color = op.color.toLowerCase();
+    }
     if (typeof op.formation === 'string') {
       if (!FORMATIONS[op.formation]) throw new Error('Unknown formation.');
       const formation = formationOf(op.formation);

@@ -220,7 +220,23 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: flex; flex-direction: column; overflow: hidden; min-width: 0;
 }
 .team-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
-.team-swatch { width: 12px; height: 12px; border-radius: 4px; flex: none; }
+.team-swatch {
+  width: 20px; height: 20px; border-radius: 6px; flex: none; cursor: pointer; padding: 0;
+  border: 1px solid rgba(255, 255, 255, .35);
+}
+.team-swatch:hover { box-shadow: 0 0 0 3px rgba(255, 255, 255, .16); }
+.team-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* kit palette inside the popover */
+.kit-row { display: flex; gap: 7px; padding: 7px 6px 4px; }
+.kit-swatch {
+  width: 34px; height: 34px; border-radius: 9px; cursor: pointer; padding: 0;
+  border: 1px solid rgba(255, 255, 255, .35);
+  font-size: 15px; font-weight: 800; line-height: 1;
+}
+.kit-swatch:hover:not(:disabled) { box-shadow: 0 0 0 3px rgba(255, 255, 255, .2); }
+.kit-swatch.current { box-shadow: 0 0 0 2px var(--accent); }
+.kit-swatch.taken, .kit-swatch:disabled { opacity: .3; cursor: not-allowed; }
 .team-name {
   font-weight: 700; font-size: 15px; background: transparent; border: 1px solid transparent;
   border-radius: 7px; padding: 2px 6px; min-width: 0; flex: 1; outline: none;
@@ -327,6 +343,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .bench-empty { font-size: 12px; color: var(--text-faint); }
 
 /* ══════════════════════════════════════════════════════════════ balance */
+.balance { overflow-y: auto; }          /* warnings + musing can outgrow the column */
 .warnings { padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; }
 .warn-item {
   display: flex; gap: 8px; padding: 8px 10px; border-radius: 10px; font-size: 12.5px; line-height: 1.35;
@@ -345,6 +362,30 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .bar i { position: absolute; inset: 0 auto 0 0; display: block; border-radius: 6px; }
 .bar span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: var(--text); }
 .role-row.uneven .bar { box-shadow: inset 0 0 0 1px var(--warn); }
+
+/* daily musing */
+.musing {
+  margin: 4px 12px 12px; padding: 11px 12px 9px; border-radius: 12px;
+  background: linear-gradient(160deg, rgba(31, 156, 74, .16), rgba(55, 214, 122, .05));
+  border: 1px solid rgba(55, 214, 122, .22);
+}
+.musing-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.musing-head h3 {
+  margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .8px;
+  color: var(--accent); font-weight: 800;
+}
+.musing-count { font-size: 10.5px; color: var(--text-faint); font-weight: 700; }
+.musing-text { margin: 7px 0 8px; font-size: 12.5px; line-height: 1.5; color: var(--text); }
+.musing-next {
+  background: none; border: 0; padding: 0; cursor: pointer;
+  font-size: 11.5px; font-weight: 700; color: var(--text-dim);
+}
+.musing-next:hover { color: var(--accent); }
+
+/* someone else on this team plays the same position in real life */
+.clash-dot { margin-left: 3px; font-size: 9px; vertical-align: 1px; }
+.slot.pref-clash .plate { box-shadow: 0 0 0 2px #a78bfa, 0 2px 5px rgba(0, 0, 0, .3); }
+.slot.dupe.pref-clash .plate { box-shadow: 0 0 0 2px var(--warn), 0 0 0 4px #a78bfa, 0 2px 5px rgba(0, 0, 0, .3); }
 
 .activity {
   margin-top: auto; padding: 10px 12px; border-top: 1px solid var(--line);
@@ -422,6 +463,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @media (pointer: coarse) {
   .pool-item .x, .slot .x { opacity: 1; }
   .slot .x, .pool-item .x { min-width: 24px; min-height: 24px; }
+  .team-swatch { width: 30px; height: 30px; }
+  .kit-swatch { width: 44px; height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

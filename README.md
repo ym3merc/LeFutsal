@@ -55,6 +55,13 @@ sides lopsided:
   pitch, and the suggested move names a position nobody is covering. It's measured
   against the formation, so two centre backs in a 4-4-2 is fine (that formation has
   two) while a third is flagged.
+- **two players who play the same position in real life** — a different problem, and
+  easy to miss, because the formation quietly spreads them out. Put two centre backs on
+  one side of a 2-3-2 and they'll be labelled `LD` and `RD`, looking perfectly balanced.
+  This catches it: *"White has 2 players who play Centre Back (Tanmay and Somya), but
+  2-3-2 has no Centre Back — Tanmay at Left Defender, Somya at Right Defender. They are
+  covering different roles, so expect them to compete for the same defensive space."*
+  Both markers get a violet ring and a 🛡 next to their position.
 - **a position nobody is covering** — *"White has nobody at Right Forward."*
 - **no goalkeeper** — the one gap worth shouting about, shown in red
 - uneven squad sizes, players still on a bench, players with no team yet
@@ -96,6 +103,16 @@ preferred positions first and alternating sides so the teams fill evenly.
 six seconds — no confirmation dialog to click through, and reachable in one step from
 the pitch via the right-click menu. Undo restores the player to the exact team and spot
 they came from.
+
+**Kits.** Click the colour square beside a team's name to pick **red, black, white or
+blue**. Every shirt on that pitch changes, and so do the shirts in the exported image.
+The initials on a shirt flip between dark and light so they stay readable — a white kit
+gets dark initials and a firmer outline. The two teams can't wear the same colour; the
+one already in use is greyed out in the picker.
+
+**Daily musing.** A football fact sits under the balance panel, one per day, the same
+one for everyone in the group. **Another one →** steps through the rest. The facts ship
+with the app, so there's no API key and nothing to go down.
 
 **Sending it to WhatsApp.** *Share* opens a dialog with the formatted team sheet:
 
@@ -167,6 +184,11 @@ resolves to itself, nearby drops read correctly, points between anchors pick a
 neighbour), the snap radius, the 1-2-3-2 shape of the 8-a-side formation, that all
 formations are well formed with the keeper at their own end, and edge clamping.
 
+`test/teams.js` needs nothing running. It checks the kit palette, that off-palette
+colours are refused, that shirt initials pick the readable ink for each kit and clear
+4.5:1 contrast, and that the daily musing is stable within a day, steps forward, and
+wraps around after a year without running out.
+
 `test/capacity.js` needs the server up. It checks a wrong code is rejected, sockets
 without a session are refused, the board fills to exactly 16 distinct people, number 17
 is turned away, an edit by one person reaches the others, and duplicate names are
@@ -179,6 +201,8 @@ server.js              Express + Socket.IO. Holds the board, validates every cha
 public/formations.js   Positions, formation anchors, position inference, clamping.
                        Loaded by both the server and the browser, so a drop is
                        resolved to a position the same way in each.
+public/teams.js        Kit palette and the contrast rules for shirt initials.
+public/facts.js        The daily musings and the day-based picker.
 public/app.js          Rendering, drag & drop, balance analysis, share, PNG export.
 public/styles.css      Everything visual.
 test/positions.js      Unit tests for the position model.

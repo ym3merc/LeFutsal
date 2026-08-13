@@ -3,6 +3,8 @@ import {
   formationOf, groupOf, labelOf, inferClosestPosition, anchorCounts,
   clampX, clampY, SNAP_RADIUS,
 } from './formations.js';
+import { TEAM_COLORS, textOn, outlineOn, isLight, colorName } from './teams.js';
+import { factForToday } from './facts.js';
 
 /* ═══════════════════════════════════════════════════════════════ helpers */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -219,6 +221,9 @@ function buildStaticUI() {
   });
   $('#btnPng').addEventListener('click', downloadPng);
 
+  renderMusing();
+  $('#musingNext').addEventListener('click', () => renderMusing(++musingOffset));
+
   installDragEngine();
   installCursorTracking();
 
@@ -248,7 +253,13 @@ function renderPresence(p) {
  * actually standing, so this recomputes after every drop.
  */
 function analyse() {
-  const out = { teams: {}, warnings: [], dupePlayerIds: new Set(), unassigned: state.players.filter((p) => !p.team) };
+  const out = {
+    teams: {},
+    warnings: [],
+    dupePlayerIds: new Set(),
+    preferClashIds: new Set(),
+    unassigned: state.players.filter((p) => !p.team),
+  };
 
   for (const id of ['A', 'B']) {
     const team = state.teams[id];
@@ -274,8 +285,22 @@ function analyse() {
     const groupCount = Object.fromEntries(GROUPS.map((g) => [g, 0]));
     for (const p of placed) groupCount[groupOf(p.pos)] += 1;
 
+    // Players who WANT the same job, which is a different problem from two people
+    // standing in the same place. Two centre backs on one side clash even when the
+    // formation has no centre back and quietly spreads them to LD and RD.
+    const wanted = new Map();
+    for (const p of squad) {
+      if (!p.preferred) continue;
+      if (!wanted.has(p.preferred)) wanted.set(p.preferred, []);
+      wanted.get(p.preferred).push(p);
+    }
+    const preferClashes = [...wanted.entries()]
+      .filter(([pos, list]) => list.length > 1 && list.length > (expected[pos] ?? 0))
+      .map(([pos, list]) => ({ pos, players: list, room: expected[pos] ?? 0 }));
+    for (const c of preferClashes) for (const p of c.players) out.preferClashIds.add(p.id);
+
     out.teams[id] = {
-      id, team, formation, squad, placed, bench, duplicates, missing, groupCount,
+      id, team, formation, squad, placed, bench, duplicates, missing, groupCount, preferClashes,
       free: formation.size - placed.length,
       balanced: duplicates.length === 0 && missing.length === 0 && placed.length === formation.size,
     };
@@ -298,7 +323,35 @@ function analyse() {
     }
   }
 
-  // 2 — a position in the formation nobody is covering
+  // 2 — players who play the same position in real life, on the same side.
+  // The formation may have quietly spread them elsewhere, which hides the clash.
+  const conflictWord = {
+    goalkeeper: 'both want the gloves',
+    defender: 'expect them to compete for the same defensive space',
+    midfielder: 'expect them to occupy the same midfield space',
+    forward: 'expect them to run into the same channels',
+  };
+  for (const t of [A, B]) {
+    for (const c of t.preferClashes) {
+      const label = labelOf(c.pos);
+      const names = c.players.map((p) => esc(p.name)).join(' and ');
+      const standing = c.players
+        .filter((p) => p.pos && p.pos !== c.pos)
+        .map((p) => `${esc(p.name)} at ${esc(labelOf(p.pos))}`);
+
+      const room = c.room === 0
+        ? `${esc(t.formation.name)} has no ${esc(label)}`
+        : `there ${c.room === 1 ? 'is only 1 spot' : `are only ${c.room} spots`}`;
+      const spread = standing.length ? ` — ${standing.join(', ')}.` : '.';
+
+      W('med', '🛡️',
+        `<strong>${esc(t.team.name)}</strong> has ${c.players.length} players who play ` +
+        `<strong>${esc(label)}</strong> (${names}), but ${room}${spread} ` +
+        `They are covering different roles, so ${conflictWord[groupOf(c.pos)]}.`);
+    }
+  }
+
+  // 3 — a position in the formation nobody is covering
   for (const t of [A, B]) {
     const gaps = t.missing.filter((m) => m.pos !== 'GK');
     if (gaps.length && t.placed.length) {
@@ -308,14 +361,14 @@ function analyse() {
     }
   }
 
-  // 3 — no keeper is the one gap worth shouting about
+  // 4 — no keeper is the one gap worth shouting about
   for (const t of [A, B]) {
     if (t.placed.length && !t.placed.some((p) => p.pos === 'GK')) {
       W('high', '🧤', `<strong>${esc(t.team.name)}</strong> has no goalkeeper.`);
     }
   }
 
-  // 4 — uneven sides
+  // 5 — uneven sides
   const diff = Math.abs(A.squad.length - B.squad.length);
   if (A.squad.length && B.squad.length && diff >= 1) {
     const big = A.squad.length > B.squad.length ? A : B;
@@ -325,7 +378,7 @@ function analyse() {
       `<strong>${esc(big.team.name)}</strong> ${big.squad.length} v ${small.squad.length} <strong>${esc(small.team.name)}</strong>.`);
   }
 
-  // 5 — still to place
+  // 6 — still to place
   for (const t of [A, B]) {
     if (t.bench.length) W('low', '🪑', `${t.bench.length} on <strong>${esc(t.team.name)}</strong>'s bench.`);
   }
@@ -417,7 +470,16 @@ function buildTeamCard(id) {
   root.dataset.team = id;
 
   const head = el('div', 'team-head');
-  const swatch = el('span', 'team-swatch');
+
+  // The swatch doubles as the kit picker.
+  const swatch = el('button', 'team-swatch');
+  swatch.type = 'button';
+  swatch.setAttribute('aria-haspopup', 'true');
+  swatch.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openColorPicker(id, swatch);
+  });
+
   const name = el('input', 'team-name');
   name.maxLength = 24;
   name.setAttribute('aria-label', 'Team name');
@@ -470,17 +532,24 @@ function pitchMarkings() {
 }
 
 function shirtSVG(color, label) {
+  // A white shirt needs dark initials and a firmer outline; a black one the reverse.
+  const ink = textOn(color);
+  const edge = outlineOn(color);
+  const collar = isLight(color) ? 'rgba(15,23,42,.18)' : 'rgba(0,0,0,.30)';
+  const halo = isLight(color) ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.35)';
   return `<svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
     <path d="M12 7 L18.5 4 Q24 8.5 29.5 4 L36 7 L45 13.5 L39.5 20.5 L36.5 18 V44 H11.5 V18 L8.5 20.5 L3 13.5 Z"
-          fill="${color}" stroke="rgba(0,0,0,.35)" stroke-width="1.2" stroke-linejoin="round"/>
-    <path d="M18.5 4 Q24 8.5 29.5 4 L27.5 8.5 Q24 11 20.5 8.5 Z" fill="rgba(0,0,0,.30)"/>
+          fill="${color}" stroke="${edge}" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M18.5 4 Q24 8.5 29.5 4 L27.5 8.5 Q24 11 20.5 8.5 Z" fill="${collar}"/>
     <text x="24" y="34" text-anchor="middle" font-size="13" font-weight="800"
-          fill="#fff" style="paint-order:stroke" stroke="rgba(0,0,0,.35)" stroke-width="2.5">${esc(label)}</text>
+          fill="${ink}" style="paint-order:stroke" stroke="${halo}" stroke-width="2.5">${esc(label)}</text>
   </svg>`;
 }
 
 function updateTeamCard(node, t, a) {
   node.swatch.style.background = t.team.color;
+  node.swatch.title = `${t.team.name} kit: ${colorName(t.team.color)} — click to change`;
+  node.swatch.setAttribute('aria-label', `${t.team.name} kit colour, ${colorName(t.team.color)}. Click to change.`);
   setVal(node.name, t.team.name);
   if (document.activeElement !== node.formation) node.formation.value = t.team.formation;
 
@@ -488,11 +557,15 @@ function updateTeamCard(node, t, a) {
   node.count.classList.toggle('over', t.placed.length !== t.formation.size);
 
   const issues = t.duplicates.length + t.missing.filter((m) => m.pos !== 'GK').length;
-  node.status.className = `team-status ${t.balanced ? 'good' : issues ? 'warn' : ''}`;
+  const clashes = t.preferClashes.length;
+  // Position coverage and squad make-up are different questions, so a side can be
+  // shaped correctly and still have two players who want the same job.
+  const clashNote = clashes ? ` · ${clashes} role clash${clashes > 1 ? 'es' : ''}` : '';
+  node.status.className = `team-status ${issues ? 'warn' : t.balanced && !clashes ? 'good' : clashes ? 'warn' : ''}`;
   node.status.textContent = !t.placed.length ? 'Drag players onto the pitch to start.'
-    : t.balanced ? '✓ Formation balanced'
-    : issues ? `⚠ ${issues} position issue${issues > 1 ? 's' : ''}`
-    : `${t.free} spot${t.free > 1 ? 's' : ''} still open`;
+    : issues ? `⚠ ${issues} position issue${issues > 1 ? 's' : ''}${clashNote}`
+    : t.balanced ? `✓ Formation balanced${clashNote}`
+    : `${t.free} spot${t.free > 1 ? 's' : ''} still open${clashNote}`;
 
   // empty anchors — one ghost per position the formation wants but nobody covers
   $$('.slot, .anchor-ghost', node.pitch).forEach((n) => n.remove());
@@ -533,21 +606,26 @@ function markerNode(t, p, a) {
   node.tabIndex = 0;
 
   const duped = a.dupePlayerIds.has(p.id);
+  const clash = a.preferClashIds.has(p.id);
   if (duped) node.classList.add('dupe');
+  if (clash) node.classList.add('pref-clash');
 
   const flag = duped
     ? `<span class="flag" title="Another ${esc(labelOf(p.pos))} is on this team">⚠</span>` : '';
+  const clashDot = clash
+    ? `<span class="clash-dot" title="Another ${esc(labelOf(p.preferred))} is on this team">🛡</span>` : '';
 
   node.innerHTML =
     `<div class="shirt-box">${shirtSVG(t.team.color, initials(p.name))}${flag}` +
     `<button class="x" title="Send ${esc(p.name)} back to the squad" aria-label="Send ${esc(p.name)} back to the squad">✕</button></div>` +
-    `<div class="plate"><div class="nm">${esc(p.name)}</div><div class="ps">${esc(p.pos)}</div></div>`;
+    `<div class="plate"><div class="nm">${esc(p.name)}</div><div class="ps">${esc(p.pos)}${clashDot}</div></div>`;
 
   node.setAttribute('aria-label',
     `${p.name}, ${labelOf(p.pos)}, ${t.team.name}. Press Enter for options.`);
   node.title = `${p.name}\n${labelOf(p.pos)} · ${t.team.name}` +
-    (p.preferred ? `\nPrefers ${labelOf(p.preferred)}` : '') +
-    (duped ? `\n⚠ Another ${labelOf(p.pos)} is on this team` : '');
+    (p.preferred ? `\nPlays ${labelOf(p.preferred)}` : '') +
+    (duped ? `\n⚠ Another ${labelOf(p.pos)} is on this team` : '') +
+    (clash ? `\n🛡 Another ${labelOf(p.preferred)} is on this team` : '');
 
   node.querySelector('.x').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -582,6 +660,15 @@ function renderBalance(a) {
       `<span class="bar"><i class="role-${g}" style="width:${(cb / max) * 100}%"></i><span>${cb}</span></span>`;
     table.appendChild(row);
   }
+}
+
+/* ═══════════════════════════════════════════════════════════ daily musing */
+let musingOffset = 0;
+
+function renderMusing(offset = 0) {
+  const { text, index, total } = factForToday(offset);
+  $('#musingText').textContent = text;
+  $('#musingCount').textContent = offset === 0 ? 'Today' : `${(index % total) + 1} of ${total}`;
 }
 
 function paintGrabs() {
@@ -621,6 +708,40 @@ async function removePlayer(p) {
   if (res?.removed) {
     toastWithUndo(`Removed ${p.name}.`, () => send({ type: 'player:restore', player: res.removed }));
   }
+}
+
+/* ═══════════════════════════════════════════════════════════ kit picker */
+function openColorPicker(teamId, anchorEl) {
+  const menu = $('#ctxMenu');
+  const team = state.teams[teamId];
+  const otherColor = state.teams[teamId === 'A' ? 'B' : 'A'].color.toLowerCase();
+
+  menu.innerHTML = `<div class="ctx-head">${esc(team.name)} kit</div>` +
+    `<div class="kit-row">${TEAM_COLORS.map((c) => {
+      const taken = c.hex.toLowerCase() === otherColor;
+      const current = c.hex.toLowerCase() === team.color.toLowerCase();
+      return `<button class="kit-swatch${current ? ' current' : ''}${taken ? ' taken' : ''}"
+        data-hex="${c.hex}" style="background:${c.hex}" ${taken ? 'disabled' : ''}
+        title="${taken ? `${c.name} — worn by the other team` : c.name}"
+        aria-label="${c.name}${current ? ', current' : ''}">${current ? '✓' : ''}</button>`;
+    }).join('')}</div>`;
+
+  menu.hidden = false;
+  const r = anchorEl.getBoundingClientRect();
+  const m = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(r.left, window.innerWidth - m.width - 8)}px`;
+  menu.style.top = `${Math.min(r.bottom + 6, window.innerHeight - m.height - 8)}px`;
+
+  // Keep the checkmark black-on-white / white-on-black rather than always white.
+  for (const btn of menu.querySelectorAll('.kit-swatch')) btn.style.color = textOn(btn.dataset.hex);
+
+  menu.onclick = (e) => {
+    const hex = e.target.closest('[data-hex]')?.dataset.hex;
+    if (!hex) return;
+    e.stopPropagation();
+    closeCtxMenu();
+    send({ type: 'team:set', team: teamId, color: hex });
+  };
 }
 
 /* ══════════════════════════════════════════════════ player context menu */
@@ -1011,11 +1132,11 @@ function drawTeam(g, t, x, y, w, h) {
     g.arc(cx, cy - 6, 17, 0, Math.PI * 2);
     g.fillStyle = t.team.color;
     g.fill();
-    g.strokeStyle = 'rgba(0,0,0,.35)';
+    g.strokeStyle = outlineOn(t.team.color);
     g.lineWidth = 1.5;
     g.stroke();
 
-    g.fillStyle = '#fff';
+    g.fillStyle = textOn(t.team.color);
     g.font = '800 12px "Segoe UI", system-ui, sans-serif';
     g.textAlign = 'center';
     g.fillText(initials(p.name), cx, cy - 2);

@@ -140,10 +140,21 @@ PORT=8080 ACCESS_CODE=SUNDAY-BALL npm start
 
 ## Deploying
 
-It's a plain Node server with no native dependencies, so it runs as-is on Render,
-Railway, Fly or a small VPS: build command `npm install`, start command `npm start`,
-and set `ACCESS_CODE` and `SESSION_SECRET` as environment variables. Persist the `data/`
-directory if you want the team sheet to survive a redeploy.
+It's a plain Node server with no native dependencies. The one hard requirement is a host
+that runs a **long-lived process** — it holds WebSocket connections, so serverless
+platforms (Vercel, Netlify, Cloudflare Workers) can't run it.
+
+**Render** — `render.yaml` in the repo configures the service; you only supply
+`ACCESS_CODE`. On the free plan the service sleeps after ~15 minutes idle and its
+filesystem is rebuilt on wake, so the team sheet resets. Switch to a paid plan and
+uncomment the disk block in `render.yaml` to keep it.
+
+**Google Cloud VM** — see [deploy/google-cloud.md](deploy/google-cloud.md). Never sleeps
+and keeps the team sheet on disk. `deploy/weekly-lineup.service` and `deploy/Caddyfile`
+give you systemd supervision and automatic HTTPS.
+
+Anywhere else: build `npm install`, start `npm start`, set `ACCESS_CODE` and
+`SESSION_SECRET`, and keep `data/` on persistent storage.
 
 ## Testing
 

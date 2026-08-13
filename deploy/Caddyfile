@@ -1,0 +1,26 @@
+# Caddy terminates TLS and proxies to the Node app.
+#
+# Caddy gets and renews a Let's Encrypt certificate on its own — no certbot, no
+# cron job. WebSockets are proxied without extra configuration.
+#
+#   sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
+#   sudo nano /etc/caddy/Caddyfile      # replace the hostname on the first line
+#   sudo systemctl reload caddy
+#
+# Hostname options:
+#   • a domain you own            football.example.com
+#   • no domain, use your VM's IP  34.123.45.67.sslip.io   (sslip.io resolves
+#     any embedded IP, so this needs no DNS setup of your own)
+
+your-hostname-here {
+	encode zstd gzip
+
+	# X-Forwarded-Proto tells the app it is on HTTPS, so it marks the
+	# session cookie Secure.
+	reverse_proxy 127.0.0.1:3000
+
+	log {
+		output file /var/log/caddy/weekly-lineup.log
+		format console
+	}
+}

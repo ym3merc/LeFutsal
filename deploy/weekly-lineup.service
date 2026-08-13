@@ -1,0 +1,42 @@
+# systemd unit — keeps the app running and restarts it on crash or reboot.
+#
+#   sudo cp deploy/weekly-lineup.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now weekly-lineup
+
+[Unit]
+Description=Weekly Football Lineup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lineup
+Group=lineup
+WorkingDirectory=/opt/weekly-lineup
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=3
+
+# Secrets live here, not in the unit file and not in git. Root-owned, mode 600.
+EnvironmentFile=/etc/weekly-lineup.env
+
+# Caddy holds 80/443 and proxies to this, so it only needs to listen locally.
+Environment=NODE_ENV=production
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=weekly-lineup
+
+# Basic hardening: the service only needs to write its own data directory.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/weekly-lineup/data
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

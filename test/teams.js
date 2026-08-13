@@ -53,9 +53,18 @@ ok('every kit reaches at least 4.5:1 contrast for its initials',
 
 console.log('\nDaily musing');
 
-ok('there are facts to show', FACTS.length >= 20, `${FACTS.length} facts`);
-ok('no fact is empty', FACTS.every((f) => typeof f === 'string' && f.trim().length > 20));
+ok('there are months of facts before anything repeats',
+  FACTS.length >= 150, `${FACTS.length} facts — ${(FACTS.length / 30.4).toFixed(1)} months`);
+ok('no fact is empty or a stub', FACTS.every((f) => typeof f === 'string' && f.trim().length > 30));
 ok('facts are unique', new Set(FACTS).size === FACTS.length);
+
+// Catch near-duplicates too — two facts differing only in punctuation would still
+// read as a repeat to whoever gets them two days apart.
+const fingerprints = FACTS.map((f) => f.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 60));
+ok('no fact is a near-duplicate of another', new Set(fingerprints).size === fingerprints.length);
+
+ok('the list stays small enough to ship inline',
+  JSON.stringify(FACTS).length < 512 * 1024, `${(JSON.stringify(FACTS).length / 1024).toFixed(0)} KB`);
 
 const a = factForToday();
 const b = factForToday();

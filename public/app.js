@@ -666,9 +666,7 @@ function renderBalance(a) {
 let musingOffset = 0;
 
 function renderMusing(offset = 0) {
-  const { text, index, total } = factForToday(offset);
-  $('#musingText').textContent = text;
-  $('#musingCount').textContent = offset === 0 ? 'Today' : `${(index % total) + 1} of ${total}`;
+  $('#musingText').textContent = factForToday(offset).text;
 }
 
 function paintGrabs() {

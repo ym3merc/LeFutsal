@@ -111,8 +111,17 @@ gets dark initials and a firmer outline. The two teams can't wear the same colou
 one already in use is greyed out in the picker.
 
 **Daily musing.** A football fact sits under the balance panel, one per day, the same
-one for everyone in the group. **Another one →** steps through the rest. The facts ship
-with the app, so there's no API key and nothing to go down.
+one for everyone in the group, rolling over at midnight. **Another one →** steps through
+the rest. There are **184** of them — about six months before anything repeats — covering
+the laws and how they got that way, World Cup history, records, tactics, small-sided
+football and the game's odder corners. They ship with the app, so there's no API key and
+nothing to go down.
+
+Adding more is a one-line job: append a string to `FACTS` in
+[public/facts.js](public/facts.js). Everything downstream reads `FACTS.length`, so
+nothing else needs touching. One rule if you do — every entry is meant to be *true*, and
+where the usual account is traditional rather than documented the wording says so
+("generally credited", "the story goes"). These get forwarded to a group chat.
 
 **Sending it to WhatsApp.** *Share* opens a dialog with the formatted team sheet:
 

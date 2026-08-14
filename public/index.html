@@ -70,6 +70,13 @@
     <button class="menu-item" data-menu="logout">Sign out</button>
   </div>
 
+  <div class="render-error" id="renderError" hidden>
+    <strong>This page is out of date.</strong>
+    <span>Reload to get the latest version of the board.</span>
+    <button type="button" onclick="location.reload(true)">Reload</button>
+    <code class="render-error-detail"></code>
+  </div>
+
   <div class="lock-banner" id="lockBanner" hidden>
     🔒 <strong>The organiser has locked the teams.</strong>
     <span>You can look, but not change anything.</span>

@@ -191,7 +191,7 @@ pitches to attach instead.
 | `ACCESS_CODE` | generated | The code shared in the group. Changing it signs everyone out. |
 | `SESSION_SECRET` | generated | Signs session cookies. Changing it signs everyone out. |
 | `MAX_USERS` | `16` | How many people may edit at once |
-| `ADMIN_CODE` | generated | The organiser code. Grants locking and resetting; keep it to yourself. |
+| `ADMIN_CODE` | generated | The organiser code. Grants locking and resetting; keep it to yourself. **Set this explicitly on a host with an ephemeral disk**, or it is regenerated on every restart and the organiser code keeps changing. |
 | `DATABASE_URL` | *(unset)* | Postgres connection string. Set it and the board is kept there instead of `data/state.json` — which is what makes free hosting viable. |
 | `PGSSL_NO_VERIFY` | *(unset)* | Set to `1` only if a provider uses a private CA. |
 

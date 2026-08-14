@@ -459,6 +459,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .history-list .when { margin-left: auto; font-size: 10.5px; color: var(--text-faint); }
 .history-empty { font-size: 12px; color: var(--text-faint); padding: 4px 0; }
 
+/* the page and its scripts have got out of step */
+.render-error {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 16px; font-size: 13px;
+  background: rgba(255, 92, 114, .14); border-bottom: 1px solid rgba(255, 92, 114, .4);
+  color: #ffc9d1;
+}
+.render-error span { color: var(--text-dim); }
+.render-error button {
+  background: var(--danger); color: #2a0008; border: 0; border-radius: 8px;
+  padding: 5px 12px; font-weight: 700; cursor: pointer;
+}
+.render-error-detail { flex: 1 1 100%; font-size: 11px; color: var(--text-faint); }
+
 /* frozen board */
 .lock-banner {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;

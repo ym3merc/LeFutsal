@@ -70,8 +70,12 @@ const ACCESS_CODE = String(process.env.ACCESS_CODE || fileConfig.accessCode).tri
 // week, removing the game. Everyone else edits but cannot destroy.
 const ADMIN_CODE = String(process.env.ADMIN_CODE || fileConfig.adminCode).trim();
 const SECRET = String(process.env.SESSION_SECRET || fileConfig.sessionSecret);
-// Rotating either code invalidates every existing session.
-const CODE_VERSION = crypto.createHash('sha256').update(`${ACCESS_CODE}|${ADMIN_CODE}`).digest('hex').slice(0, 8);
+// Deliberately keyed on the shared code alone. Folding the organiser code in
+// here would sign the whole group out every time it changed — and on a host with
+// an ephemeral disk an unset ADMIN_CODE is regenerated on every restart, which
+// would have meant everyone re-entering the code after each redeploy.
+// To force organiser sessions to expire, rotate SESSION_SECRET.
+const CODE_VERSION = crypto.createHash('sha256').update(ACCESS_CODE).digest('hex').slice(0, 8);
 
 /* ------------------------------------------------------------------- state */
 
@@ -255,7 +259,15 @@ const app = express();
 // truth once we trust their forwarding header.
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '64kb' }));
-app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
+
+// The browser must never mix a cached app.js with a freshly deployed
+// formations.js — they are one ES module graph, and a half-updated copy throws
+// while rendering and leaves an empty board. `no-cache` still allows storage,
+// it just forces a revalidation, so an unchanged file costs one 304.
+app.use(express.static(path.join(__dirname, 'public'), {
+  extensions: ['html'],
+  setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
+}));
 
 /** Add Secure once we're actually on HTTPS, so localhost still works over http. */
 function sessionCookie(req, value, maxAgeSeconds) {

@@ -100,7 +100,7 @@ function connect() {
   socket = io({ path: '/socket.io' });
 
   socket.on('welcome', (d) => { me = d.user; });
-  socket.on('state', (s) => { state = s; render(); });
+  socket.on('state', (s) => { state = s; safeRender(); });
   socket.on('presence', renderPresence);
   socket.on('full', (d) => {
     // Tear the live wiring down first — this screen throws the app's DOM away, and
@@ -420,6 +420,23 @@ function analyse() {
 /* ════════════════════════════════════════════════════════════════ render */
 const teamNodes = {};
 let lastAnalysis = null;
+
+/**
+ * Drawing the board must never fail silently. If it does — most likely a phone
+ * holding a stale copy of one script against a fresh copy of another — say so
+ * and offer the fix, rather than leaving an empty shell that looks like data loss.
+ */
+function safeRender() {
+  try {
+    render();
+    $('#renderError').hidden = true;
+  } catch (err) {
+    console.error('[render]', err);
+    const box = $('#renderError');
+    box.hidden = false;
+    box.querySelector('.render-error-detail').textContent = err.message;
+  }
+}
 
 function render() {
   if (!state) return;

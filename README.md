@@ -158,12 +158,19 @@ The initials on a shirt flip between dark and light so they stay readable — a 
 gets dark initials and a firmer outline. The two teams can't wear the same colour; the
 one already in use is greyed out in the picker.
 
-**Daily musing.** A football fact sits under the balance panel, one per day, the same
-one for everyone in the group, rolling over at midnight. **Another one →** steps through
-the rest. There are **184** of them — about six months before anything repeats — covering
-the laws and how they got that way, World Cup history, records, tactics, small-sided
-football and the game's odder corners. They ship with the app, so there's no API key and
-nothing to go down.
+**Musings.** A football fact sits under the balance panel, with **Another one →** for
+the next. There are **184** of them, dealt from a **shuffled deck** rather than picked at
+random, so nothing repeats until every one has been seen — and the deck carries on where
+it left off when you reopen the app rather than restarting.
+
+It used to pick by calendar date, which meant the same fact all day: reopening the app
+always greeted you with the one you had just read. A plain random pick would have
+repeated within a handful of visits, which reads as broken. The deck avoids both, and
+never opens a reshuffle on the fact it just closed with.
+
+The facts cover the laws and how they got that way, World Cup history, records, tactics,
+small-sided football and the game's odder corners. They ship with the app, so there's no
+API key and nothing to go down.
 
 Adding more is a one-line job: append a string to `FACTS` in
 [public/facts.js](public/facts.js). Everything downstream reads `FACTS.length`, so

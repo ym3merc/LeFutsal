@@ -3,7 +3,7 @@ import {
   formationOf, groupOf, labelOf, anchorCounts, layoutTeam, familyOf, FAMILY_LABEL,
 } from './formations.js';
 import { TEAM_COLORS, textOn, outlineOn, isLight, colorName } from './teams.js';
-import { factForToday } from './facts.js';
+import { createMusingDeck } from './facts.js';
 
 /* ═══════════════════════════════════════════════════════════════ helpers */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -221,7 +221,7 @@ function buildStaticUI() {
   $('#btnPng').addEventListener('click', downloadPng);
 
   renderMusing();
-  $('#musingNext').addEventListener('click', () => renderMusing(++musingOffset));
+  $('#musingNext').addEventListener('click', renderMusing);
 
   installDragEngine();
   installCursorTracking();
@@ -793,11 +793,11 @@ function renderBalance(a) {
   }
 }
 
-/* ═══════════════════════════════════════════════════════════ daily musing */
-let musingOffset = 0;
+/* ═════════════════════════════════════════════════════════════════ musings */
+const musings = createMusingDeck();
 
-function renderMusing(offset = 0) {
-  $('#musingText').textContent = factForToday(offset).text;
+function renderMusing() {
+  $('#musingText').textContent = musings.next().text;
 }
 
 function paintGrabs() {

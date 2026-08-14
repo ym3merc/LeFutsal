@@ -217,14 +217,74 @@ export const FACTS = [
   'Almost every footballing country has a phrase equivalent to "the ball is round", meaning anything can happen.',
 ];
 
+const DECK_KEY = 'wfl.musings.v1';
+
+/** localStorage is unavailable in private windows and in Node; carry on without it. */
+function safeStorage() {
+  try {
+    const probe = '__wfl_probe__';
+    globalThis.localStorage.setItem(probe, '1');
+    globalThis.localStorage.removeItem(probe);
+    return globalThis.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * The same fact for everyone on a given day, rolling over at local midnight.
- * `offset` lets a reader step through the rest without changing the day's pick.
+ * Facts are dealt from a shuffled deck rather than picked at random, so nothing
+ * repeats until every one has been seen. A plain random pick would show the same
+ * fact twice within a handful of visits and feel broken; a date-based pick — what
+ * this used to do — gave the same fact all day, so reopening the app always
+ * greeted you with the one you had just read.
+ *
+ * The deck and its position live in localStorage, so closing the tab continues
+ * where you left off instead of starting over.
  */
-export function factForToday(offset = 0) {
-  const midnight = new Date();
-  midnight.setHours(0, 0, 0, 0);
-  const day = Math.floor(midnight.getTime() / 86400000);
-  const index = (((day + offset) % FACTS.length) + FACTS.length) % FACTS.length;
-  return { text: FACTS[index], index, total: FACTS.length };
+export function createMusingDeck({ storage = safeStorage(), random = Math.random, facts = FACTS } = {}) {
+  const shuffle = (avoidFirst) => {
+    const order = facts.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    // A reshuffle must not open with the fact the previous deck closed on.
+    if (order.length > 1 && order[0] === avoidFirst) [order[0], order[1]] = [order[1], order[0]];
+    return order;
+  };
+
+  const fresh = () => ({ order: shuffle(), at: -1, last: null });
+
+  const load = () => {
+    try {
+      const saved = JSON.parse(storage?.getItem(DECK_KEY) ?? 'null');
+      const usable = saved
+        && Array.isArray(saved.order)
+        && saved.order.length === facts.length
+        && Number.isInteger(saved.at);
+      return usable ? saved : fresh();
+    } catch {
+      return fresh();                     // corrupt entry, or the list changed size
+    }
+  };
+
+  let deck = load();
+  const save = () => { try { storage?.setItem(DECK_KEY, JSON.stringify(deck)); } catch { /* full or blocked */ } };
+
+  return {
+    /** The next fact, dealt off the top of the deck. */
+    next() {
+      deck.at += 1;
+      if (deck.at >= deck.order.length) deck = { order: shuffle(deck.last), at: 0, last: deck.last };
+      const index = deck.order[deck.at];
+      deck.last = index;
+      save();
+      return { text: facts[index], index, total: facts.length, remaining: facts.length - deck.at - 1 };
+    },
+
+    /** How many are left before the deck is reshuffled. */
+    remaining() {
+      return facts.length - deck.at - 1;
+    },
+  };
 }

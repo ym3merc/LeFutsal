@@ -8,7 +8,7 @@ import express from 'express';
 import { Server as SocketServer } from 'socket.io';
 
 import { FORMATIONS, DEFAULT_FORMATION, formationOf, POSITIONS } from './public/formations.js';
-import { TEAM_COLORS, isTeamColor } from './public/teams.js';
+import { TEAM_COLORS, isTeamColor, colorName } from './public/teams.js';
 import { createStore } from './storage.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -40,6 +40,10 @@ function loadConfig() {
     cfg.accessCode = randomCode();
     dirty = true;
   }
+  if (!cfg.adminCode) {
+    cfg.adminCode = randomCode();
+    dirty = true;
+  }
   if (!cfg.sessionSecret) {
     cfg.sessionSecret = crypto.randomBytes(32).toString('hex');
     dirty = true;
@@ -62,9 +66,12 @@ function randomCode() {
 
 const fileConfig = loadConfig();
 const ACCESS_CODE = String(process.env.ACCESS_CODE || fileConfig.accessCode).trim();
+// A second code that grants organiser rights: locking the board, resetting the
+// week, removing the game. Everyone else edits but cannot destroy.
+const ADMIN_CODE = String(process.env.ADMIN_CODE || fileConfig.adminCode).trim();
 const SECRET = String(process.env.SESSION_SECRET || fileConfig.sessionSecret);
-// Rotating the access code invalidates every existing session.
-const CODE_VERSION = crypto.createHash('sha256').update(ACCESS_CODE).digest('hex').slice(0, 8);
+// Rotating either code invalidates every existing session.
+const CODE_VERSION = crypto.createHash('sha256').update(`${ACCESS_CODE}|${ADMIN_CODE}`).digest('hex').slice(0, 8);
 
 /* ------------------------------------------------------------------- state */
 
@@ -82,10 +89,15 @@ function defaultState() {
       B: { id: 'B', name: 'Blue', color: TEAM_COLORS[3].hex, formation: DEFAULT_FORMATION },
     },
     players: [],
+    locked: false,
+    history: [],
     updatedAt: Date.now(),
     updatedBy: null,
   };
 }
+
+/** Keep the feed useful without letting it grow without bound. */
+const HISTORY_LIMIT = 120;
 
 function nextSaturday() {
   const d = new Date();
@@ -131,6 +143,8 @@ function hydrate(raw) {
         B: { ...base.teams.B, ...(raw.teams?.B || {}) },
       },
       players: Array.isArray(raw.players) ? raw.players.map(normalisePlayer).filter(Boolean) : [],
+      locked: raw.locked === true,
+      history: Array.isArray(raw.history) ? raw.history.slice(0, HISTORY_LIMIT) : [],
     };
     for (const t of ['A', 'B']) {
       if (!FORMATIONS[merged.teams[t].formation]) merged.teams[t].formation = base.teams[t].formation;
@@ -208,10 +222,14 @@ function verify(token) {
   }
 }
 
-function codeMatches(input) {
+/** Which role a typed code grants, or null when it matches neither. */
+function roleForCode(input) {
   const given = crypto.createHash('sha256').update(String(input || '').trim().toUpperCase()).digest();
-  const want = crypto.createHash('sha256').update(ACCESS_CODE.toUpperCase()).digest();
-  return crypto.timingSafeEqual(given, want);
+  const sameAs = (code) =>
+    crypto.timingSafeEqual(given, crypto.createHash('sha256').update(code.toUpperCase()).digest());
+  if (ADMIN_CODE && sameAs(ADMIN_CODE)) return 'organiser';
+  if (sameAs(ACCESS_CODE)) return 'collaborator';
+  return null;
 }
 
 function parseCookies(header = '') {
@@ -245,27 +263,29 @@ function sessionCookie(req, value, maxAgeSeconds) {
   return `${COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${maxAgeSeconds}`;
 }
 
+const publicUser = (u) => ({ id: u.u, name: u.n, color: u.c, role: u.r || 'collaborator' });
+
 app.get('/api/session', (req, res) => {
   const user = verify(parseCookies(req.headers.cookie)[COOKIE_NAME]);
-  res.json({ ok: !!user, user: user ? { id: user.u, name: user.n, color: user.c } : null, maxUsers: MAX_USERS });
+  res.json({ ok: !!user, user: user ? publicUser(user) : null, maxUsers: MAX_USERS });
 });
 
 app.post('/api/login', (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 24);
-  const code = String(req.body?.code || '');
+  const role = roleForCode(req.body?.code);
   if (name.length < 2) return res.status(400).json({ error: 'Enter your name (at least 2 characters).' });
-  if (!codeMatches(code)) return res.status(401).json({ error: 'That access code is not right.' });
+  if (!role) return res.status(401).json({ error: 'That access code is not right.' });
 
-  const uid = newId();
   const payload = {
-    u: uid,
+    u: newId(),
     n: name,
     c: USER_COLORS[crypto.randomBytes(1)[0] % USER_COLORS.length],
+    r: role,
     cv: CODE_VERSION,
     t: Date.now(),
   };
   res.setHeader('Set-Cookie', sessionCookie(req, sign(payload), SESSION_TTL_MS / 1000));
-  res.json({ ok: true, user: { id: uid, name, color: payload.c } });
+  res.json({ ok: true, user: publicUser(payload) });
 });
 
 app.post('/api/logout', (req, res) => {
@@ -311,6 +331,22 @@ function findPlayer(id) {
 
 const onPitch = (teamId) => state.players.filter((p) => p.team === teamId && !p.benched);
 
+/** Actions that can destroy a week's work, or decide who may edit it. */
+const ORGANISER_ONLY = new Set(['board:reset', 'board:lock', 'board:unlock']);
+
+/** A short, readable record of what changed, newest first. */
+function recordHistory(user, text) {
+  state.history.unshift({ at: Date.now(), by: user.name, text });
+  if (state.history.length > HISTORY_LIMIT) state.history.length = HISTORY_LIMIT;
+}
+
+/** The formation both sides fall back to when the squad size changes. */
+function defaultFormationForSize(size) {
+  const preferred = formationOf(DEFAULT_FORMATION);
+  if (preferred.size === size) return DEFAULT_FORMATION;
+  return Object.keys(FORMATIONS).find((key) => FORMATIONS[key].size === size) ?? DEFAULT_FORMATION;
+}
+
 const OPS = {
   'player:add'(op, user) {
     const name = String(op.name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
@@ -330,7 +366,7 @@ const OPS = {
       addedBy: user.name,
     };
     state.players.push(player);
-    return { player };
+    return { player, log: `added ${name} (${op.position})` };
   },
 
   /** Undo for a removal: put the player back exactly as they were. */
@@ -345,6 +381,7 @@ const OPS = {
       p.benched = true;
     }
     state.players.push(p);
+    return { log: `brought ${p.name} back` };
   },
 
   'player:rename'(op) {
@@ -355,7 +392,9 @@ const OPS = {
     if (state.players.some((o) => o.id !== p.id && normName(o.name) === normName(name))) {
       throw new Error(`"${name}" is already on the list.`);
     }
+    const was = p.name;
     p.name = name;
+    return { log: `renamed ${was} to ${name}` };
   },
 
   /** Change the position someone plays; the pitch redraws itself around it. */
@@ -363,15 +402,17 @@ const OPS = {
     const p = findPlayer(op.id);
     if (!p) throw new Error('That player is gone.');
     if (!POSITIONS[op.position]) throw new Error('Unknown position.');
+    const was = p.position;
     p.position = op.position;
     p.revision += 1;
+    return { log: `moved ${p.name} from ${was} to ${op.position}` };
   },
 
   'player:remove'(op) {
     const p = findPlayer(op.id);
     if (!p) throw new Error('That player is gone.');
     state.players = state.players.filter((o) => o.id !== op.id);
-    return { removed: p };
+    return { removed: p, log: `removed ${p.name}` };
   },
 
   /**
@@ -395,7 +436,7 @@ const OPS = {
     [a.benched, b.benched] = [b.benched, a.benched];
     a.revision += 1;
     b.revision += 1;
-    return { swapped: [a.name, b.name] };
+    return { swapped: [a.name, b.name], log: `swapped ${a.name} and ${b.name}` };
   },
 
   /**
@@ -411,7 +452,7 @@ const OPS = {
       p.team = null;
       p.benched = false;
       p.revision += 1;
-      return;
+      return { log: `sent ${p.name} back to the squad` };
     }
 
     const benched = op.benched === true;
@@ -425,15 +466,23 @@ const OPS = {
     p.team = team;
     p.benched = benched;
     p.revision += 1;
+    return {
+      log: benched
+        ? `benched ${p.name} for ${state.teams[team].name}`
+        : `put ${p.name} in ${state.teams[team].name}`,
+    };
   },
 
   'team:set'(op) {
     const t = state.teams[op.team];
     if (!t) throw new Error('Unknown team.');
+    const logs = [];
     if (typeof op.name === 'string') {
       const name = op.name.trim().slice(0, 24);
       if (name.length < 1) throw new Error('Team name cannot be empty.');
+      const was = t.name;
       t.name = name;
+      if (was !== name) logs.push(`renamed ${was} to ${name}`);
     }
     if (typeof op.color === 'string') {
       if (!isTeamColor(op.color)) throw new Error('That is not one of the team colours.');
@@ -442,24 +491,47 @@ const OPS = {
         throw new Error(`${other.name} is already wearing that — the two sides need different colours.`);
       }
       t.color = op.color.toLowerCase();
+      logs.push(`put ${t.name} in ${colorName(op.color).toLowerCase()}`);
     }
     if (typeof op.formation === 'string') {
       if (!FORMATIONS[op.formation]) throw new Error('Unknown formation.');
       const formation = formationOf(op.formation);
-      const standing = onPitch(op.team);
-      if (standing.length > formation.size) {
-        throw new Error(
-          `${t.name} has ${standing.length} players — ${formation.sideLabel} only holds ${formation.size}.`,
-        );
-      }
+      const otherId = op.team === 'A' ? 'B' : 'A';
+      const other = state.teams[otherId];
+
+      const fits = (teamId, size) => {
+        const standing = onPitch(teamId).length;
+        if (standing <= size) return null;
+        return `${state.teams[teamId].name} has ${standing} players — ${formation.sideLabel} only holds ${size}.`;
+      };
+      const problem = fits(op.team, formation.size) ?? fits(otherId, formation.size);
+      if (problem) throw new Error(problem);
+
       t.formation = op.formation;
+
+      // Two sides of different sizes make every balance verdict meaningless, so
+      // the other team moves to the same size rather than being left behind.
+      let alsoChanged = null;
+      if (formationOf(other.formation).size !== formation.size) {
+        other.formation = defaultFormationForSize(formation.size);
+        alsoChanged = other.name;
+      }
+      logs.push(`set ${t.name} to ${formation.sideLabel} ${formation.name}` +
+        (alsoChanged ? `, and ${alsoChanged} to match` : ''));
+      return { log: logs.join('; '), alsoChanged, sideLabel: formation.sideLabel };
     }
+    return logs.length ? { log: logs.join('; ') } : {};
   },
 
   'meta:set'(op) {
+    const changed = [];
     for (const key of ['title', 'date', 'time', 'venue']) {
-      if (typeof op[key] === 'string') state.meta[key] = op[key].slice(0, 80);
+      if (typeof op[key] === 'string' && state.meta[key] !== op[key].slice(0, 80)) {
+        state.meta[key] = op[key].slice(0, 80);
+        changed.push(key);
+      }
     }
+    return changed.length ? { log: `changed the ${changed.join(' and ')}` } : {};
   },
 
   /**
@@ -513,6 +585,7 @@ const OPS = {
         p.revision += 1;
       }
     }
+    return { log: everyone ? 'rebalanced both sides' : 'auto-filled the waiting players' };
   },
 
   /** Clear both sides, keep the squad. */
@@ -522,6 +595,20 @@ const OPS = {
       p.benched = false;
       p.revision += 1;
     }
+    return { log: 'cleared both sides' };
+  },
+
+  /** Freeze the board so only an organiser can change it. */
+  'board:lock'() {
+    if (state.locked) throw new Error('The board is already locked.');
+    state.locked = true;
+    return { log: 'locked the teams' };
+  },
+
+  'board:unlock'() {
+    if (!state.locked) throw new Error('The board is not locked.');
+    state.locked = false;
+    return { log: 'unlocked the teams' };
   },
 
   /** Wipe everything back to an empty week. */
@@ -531,7 +618,9 @@ const OPS = {
     fresh.meta.title = state.meta.title;
     fresh.teams.A = { ...state.teams.A };
     fresh.teams.B = { ...state.teams.B };
+    fresh.history = state.history;
     state = fresh;
+    return { log: 'reset the week' };
   },
 };
 
@@ -540,7 +629,7 @@ const OPS = {
 io.use((socket, next) => {
   const user = verify(parseCookies(socket.handshake.headers.cookie)[COOKIE_NAME]);
   if (!user) return next(new Error('unauthorised'));
-  socket.data.user = { uid: user.u, name: user.n, color: user.c };
+  socket.data.user = { uid: user.u, name: user.n, color: user.c, role: user.r || 'collaborator' };
   next();
 });
 
@@ -555,7 +644,7 @@ io.on('connection', (socket) => {
   }
 
   online.set(socket.id, user);
-  socket.emit('welcome', { user: { id: user.uid, name: user.name, color: user.color }, max: MAX_USERS });
+  socket.emit('welcome', { user: { id: user.uid, name: user.name, color: user.color, role: user.role }, max: MAX_USERS });
   socket.emit('state', state);
   broadcastPresence();
 
@@ -565,14 +654,26 @@ io.on('connection', (socket) => {
       if (typeof ack === 'function') ack({ error: 'Unknown action.' });
       return;
     }
+    const reject = (error) => {
+      if (typeof ack === 'function') ack({ error });
+      socket.emit('state', state);       // never let a refused change stick locally
+    };
+
+    // Enforced here, not in the UI: a disabled button is a hint, this is the rule.
+    if (ORGANISER_ONLY.has(op.type) && user.role !== 'organiser') {
+      return reject('Only an organiser can do that. Sign in with the organiser code.');
+    }
+    if (state.locked && user.role !== 'organiser' && op.type !== 'board:unlock') {
+      return reject('The organiser has locked the teams.');
+    }
+
     try {
       const result = handler(op, user) || {};
+      if (result.log) recordHistory(user, result.log);
       broadcastState(user.name);
       if (typeof ack === 'function') ack({ ok: true, rev: state.rev, ...result });
     } catch (err) {
-      if (typeof ack === 'function') ack({ error: err.message });
-      // Re-sync the caller so a rejected optimistic update cannot stick.
-      socket.emit('state', state);
+      reject(err.message);
     }
   });
 
@@ -610,7 +711,8 @@ server.listen(PORT, () => {
   console.log(`\n${line}`);
   console.log('  Weekly Football Lineup is running');
   console.log(`  Local:       http://localhost:${PORT}`);
-  console.log(`  Access code: ${ACCESS_CODE}`);
+  console.log(`  Access code: ${ACCESS_CODE}     (share this with the group)`);
+  console.log(`  Organiser:   ${ADMIN_CODE}     (lock / reset — keep to yourself)`);
   console.log(`  Capacity:    ${MAX_USERS} people at once`);
   console.log(`  Board saved: ${store.describe()}`);
   console.log(line);

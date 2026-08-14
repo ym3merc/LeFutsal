@@ -5,30 +5,50 @@
 // opposition goal. That means low x is the team's left, so LD/LM/LF sit at x < 50.
 
 // `home` is where a position naturally stands when the chosen formation has no
-// slot of its own for it. Two centre backs in a 2-3-2 both go to the centre of
-// defence and land on top of each other, which is exactly the clash we want seen.
+// slot of its own for it.
+//
+// `family` is what stops the clash check being fooled by vocabulary. A left back
+// and a left defender are the same job under two names, so they compete for the
+// same slot; matching on the position code alone would let both sit on one team
+// unnoticed, which is the whole thing this app exists to catch.
 export const POSITIONS = {
-  GK:  { label: 'Goalkeeper',        short: 'GK',  group: 'goalkeeper', home: { x: 50, y: 90 } },
+  GK:  { label: 'Goalkeeper',        group: 'goalkeeper', family: 'goal',          home: { x: 50, y: 90 } },
 
-  LB:  { label: 'Left Back',         short: 'LB',  group: 'defender',   home: { x: 18, y: 72 } },
-  LD:  { label: 'Left Defender',     short: 'LD',  group: 'defender',   home: { x: 35, y: 72 } },
-  CB:  { label: 'Centre Back',       short: 'CB',  group: 'defender',   home: { x: 50, y: 74 } },
-  RD:  { label: 'Right Defender',    short: 'RD',  group: 'defender',   home: { x: 65, y: 72 } },
-  RB:  { label: 'Right Back',        short: 'RB',  group: 'defender',   home: { x: 82, y: 72 } },
-  LWB: { label: 'Left Wing Back',    short: 'LWB', group: 'defender',   home: { x: 12, y: 60 } },
-  RWB: { label: 'Right Wing Back',   short: 'RWB', group: 'defender',   home: { x: 88, y: 60 } },
+  LB:  { label: 'Left Back',         group: 'defender',   family: 'leftDefence',   home: { x: 18, y: 72 } },
+  LD:  { label: 'Left Defender',     group: 'defender',   family: 'leftDefence',   home: { x: 35, y: 72 } },
+  LWB: { label: 'Left Wing Back',    group: 'defender',   family: 'leftDefence',   home: { x: 12, y: 60 } },
+  CB:  { label: 'Centre Back',       group: 'defender',   family: 'centreDefence', home: { x: 50, y: 74 } },
+  RD:  { label: 'Right Defender',    group: 'defender',   family: 'rightDefence',  home: { x: 65, y: 72 } },
+  RB:  { label: 'Right Back',        group: 'defender',   family: 'rightDefence',  home: { x: 82, y: 72 } },
+  RWB: { label: 'Right Wing Back',   group: 'defender',   family: 'rightDefence',  home: { x: 88, y: 60 } },
 
-  CDM: { label: 'Defensive Mid',     short: 'CDM', group: 'midfielder', home: { x: 50, y: 60 } },
-  LM:  { label: 'Left Midfielder',   short: 'LM',  group: 'midfielder', home: { x: 22, y: 48 } },
-  CM:  { label: 'Centre Midfielder', short: 'CM',  group: 'midfielder', home: { x: 50, y: 48 } },
-  RM:  { label: 'Right Midfielder',  short: 'RM',  group: 'midfielder', home: { x: 78, y: 48 } },
-  CAM: { label: 'Attacking Mid',     short: 'CAM', group: 'midfielder', home: { x: 50, y: 34 } },
+  LM:  { label: 'Left Midfielder',   group: 'midfielder', family: 'leftMid',       home: { x: 22, y: 48 } },
+  CDM: { label: 'Defensive Mid',     group: 'midfielder', family: 'centreMid',     home: { x: 50, y: 60 } },
+  CM:  { label: 'Centre Midfielder', group: 'midfielder', family: 'centreMid',     home: { x: 50, y: 48 } },
+  CAM: { label: 'Attacking Mid',     group: 'midfielder', family: 'centreMid',     home: { x: 50, y: 34 } },
+  RM:  { label: 'Right Midfielder',  group: 'midfielder', family: 'rightMid',      home: { x: 78, y: 48 } },
 
-  LW:  { label: 'Left Wing',         short: 'LW',  group: 'forward',    home: { x: 14, y: 26 } },
-  LF:  { label: 'Left Forward',      short: 'LF',  group: 'forward',    home: { x: 35, y: 22 } },
-  ST:  { label: 'Striker',           short: 'ST',  group: 'forward',    home: { x: 50, y: 18 } },
-  RF:  { label: 'Right Forward',     short: 'RF',  group: 'forward',    home: { x: 65, y: 22 } },
-  RW:  { label: 'Right Wing',        short: 'RW',  group: 'forward',    home: { x: 86, y: 26 } },
+  LW:  { label: 'Left Wing',         group: 'forward',    family: 'leftAttack',    home: { x: 14, y: 26 } },
+  LF:  { label: 'Left Forward',      group: 'forward',    family: 'leftAttack',    home: { x: 35, y: 22 } },
+  ST:  { label: 'Striker',           group: 'forward',    family: 'centreAttack',  home: { x: 50, y: 18 } },
+  RF:  { label: 'Right Forward',     group: 'forward',    family: 'rightAttack',   home: { x: 65, y: 22 } },
+  RW:  { label: 'Right Wing',        group: 'forward',    family: 'rightAttack',   home: { x: 86, y: 26 } },
+};
+
+export const familyOf = (code) => POSITIONS[code]?.family ?? 'centreMid';
+
+/** Plain-English name for a family, used in warnings. */
+export const FAMILY_LABEL = {
+  goal: 'goalkeeper',
+  leftDefence: 'left-sided defender',
+  centreDefence: 'centre back',
+  rightDefence: 'right-sided defender',
+  leftMid: 'left-sided midfielder',
+  centreMid: 'central midfielder',
+  rightMid: 'right-sided midfielder',
+  leftAttack: 'left-sided forward',
+  centreAttack: 'central forward',
+  rightAttack: 'right-sided forward',
 };
 
 export const POSITION_CODES = Object.keys(POSITIONS);
@@ -129,55 +149,80 @@ export function anchorCounts(formation) {
   return counts;
 }
 
+const distanceTo = (anchor, position) => {
+  const home = POSITIONS[position]?.home ?? { x: 50, y: 50 };
+  return Math.hypot(anchor.x - home.x, anchor.y - home.y);
+};
+
 /**
  * Work out where each player stands, from the position they play — nobody is
  * positioned by hand.
  *
- * A formation may hold several slots for one position (4-4-2 has two centre
- * backs), so those are handed out one per player. Once the slots for a position
- * run out, or the formation has none at all, everyone left with that position
- * lands on the same point and is drawn stacked. That collision IS the warning:
- * it means the side is carrying more of one position than it can field.
+ * Each player claims a slot by walking down a preference order: the slot with
+ * their exact position, then one in the same family (a left back will take the
+ * left defender slot), then anywhere in the same group, then the nearest slot
+ * going spare. Whoever cannot claim a slot of their own is overflow, and gets
+ * stacked on the closest slot in their family.
  *
- * Returns one entry per occupied point, in formation order.
+ * That overflow IS the warning: it means the side is carrying more of a role
+ * than it can field, which is the imbalance the app exists to surface.
  */
 export function layoutTeam(formation, players) {
-  const byPosition = new Map();
-  for (const player of players) {
-    if (!byPosition.has(player.position)) byPosition.set(player.position, []);
-    byPosition.get(player.position).push(player);
+  const slots = formation.anchors.map((anchor, index) => ({
+    ...anchor,
+    index,
+    family: familyOf(anchor.pos),
+    group: groupOf(anchor.pos),
+    players: [],
+  }));
+
+  // A stable starting order keeps the result identical for the same squad,
+  // whatever sequence the players were added in.
+  let pending = [...players].sort((a, b) =>
+    a.position.localeCompare(b.position) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+
+  // Which roles this formation actually has a place for.
+  const familiesOnPitch = new Set(slots.map((s) => s.family));
+
+  const preferences = [
+    (slot, p) => slot.pos === p.position,
+    (slot, p) => slot.family === familyOf(p.position),
+    // Widening to the whole group is only allowed when the formation has no
+    // slot for the player's role at all — a striker in a 2-3-2, which fields
+    // wide forwards, has to go somewhere. If the role DOES exist and is taken,
+    // the player must overflow instead, because that is the clash worth seeing:
+    // a left back may not quietly become a right back.
+    (slot, p) => !familiesOnPitch.has(familyOf(p.position)) && slot.group === groupOf(p.position),
+  ];
+
+  for (const matches of preferences) {
+    const stillPending = [];
+    for (const p of pending) {
+      const options = slots.filter((s) => !s.players.length && matches(s, p));
+      if (!options.length) { stillPending.push(p); continue; }
+      options.sort((m, n) => distanceTo(m, p.position) - distanceTo(n, p.position) || m.index - n.index);
+      options[0].players.push(p);
+    }
+    pending = stillPending;
   }
 
-  const spots = [];
-  for (const [pos, group] of byPosition) {
-    const slots = formation.anchors.filter((a) => a.pos === pos);
-    const fallback = POSITIONS[pos]?.home ?? { x: 50, y: 50 };
-
-    group.forEach((player, i) => {
-      // One player per slot while slots last; everyone after piles onto the last
-      // one, or onto the position's natural home when the formation has no slot.
-      const slot = slots[i] ?? slots[slots.length - 1] ?? fallback;
-      const point = spots.find((s) => s.x === slot.x && s.y === slot.y);
-      if (point) point.players.push(player);
-      else spots.push({ pos, x: slot.x, y: slot.y, inFormation: slots.length > 0, players: [player] });
-    });
+  // Nobody left a free slot for these: stack them where they belong best.
+  for (const p of pending) {
+    const nearest = (list) => list.slice()
+      .sort((m, n) => distanceTo(m, p.position) - distanceTo(n, p.position) || m.index - n.index)[0];
+    const home = nearest(slots.filter((s) => s.family === familyOf(p.position)))
+      ?? nearest(slots.filter((s) => s.group === groupOf(p.position)))
+      ?? nearest(slots);
+    home.players.push(p);
   }
 
-  const order = (s) => {
-    const i = formation.anchors.findIndex((a) => a.pos === s.pos);
-    return i === -1 ? formation.anchors.length : i;
+  return {
+    spots: slots.filter((s) => s.players.length),
+    empty: slots.filter((s) => !s.players.length),
   };
-  return spots.sort((a, b) => order(a) - order(b));
 }
 
-/** Positions the formation asks for that nobody on this side is covering. */
+/** Slots the formation asks for that nobody on this side is covering. */
 export function missingPositions(formation, players) {
-  const have = {};
-  for (const p of players) have[p.position] = (have[p.position] ?? 0) + 1;
-  const gaps = [];
-  for (const [pos, want] of Object.entries(anchorCounts(formation))) {
-    const short = want - (have[pos] ?? 0);
-    if (short > 0) gaps.push({ pos, count: short });
-  }
-  return gaps;
+  return layoutTeam(formation, players).empty.map((s) => ({ pos: s.pos, family: s.family, count: 1 }));
 }

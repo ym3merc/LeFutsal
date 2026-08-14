@@ -70,6 +70,11 @@
     <button class="menu-item" data-menu="logout">Sign out</button>
   </div>
 
+  <div class="lock-banner" id="lockBanner" hidden>
+    🔒 <strong>The organiser has locked the teams.</strong>
+    <span>You can look, but not change anything.</span>
+  </div>
+
   <main class="layout">
 
     <!-- ── squad -->
@@ -116,6 +121,11 @@
         </div>
         <p class="musing-text" id="musingText"></p>
         <button class="musing-next" id="musingNext" type="button">Another one →</button>
+      </section>
+
+      <section class="history" aria-labelledby="historyHead">
+        <div class="history-head"><h3 id="historyHead">Recent changes</h3></div>
+        <ol class="history-list" id="historyList"></ol>
       </section>
 
       <div class="activity" id="activity"></div>

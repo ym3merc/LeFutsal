@@ -41,25 +41,25 @@ actually play, and that is what puts them on the pitch — nobody is positioned 
 Drag someone onto a side and they take up their own position automatically. Positions
 the formation wants but nobody covers show as dashed circles.
 
-**Two of the same position collide, visibly.** This is what the app is for. If two
-centre backs end up on the same team they are drawn **stacked on top of each other** —
-overlapping shirts inside a pulsing amber ring, a ⚠ badge with the count, both names on
-amber plates and a `CB · clash` tag underneath. They are literally trying to stand in
-the same place, so the board shows them doing it. The same picture appears in the
-exported image, so the clash survives into the group chat.
+**Two players competing for one slot collide, visibly.** This is what the app is for.
+When more players want a role than the side can field, they are drawn **stacked on top
+of each other** — overlapping shirts inside a pulsing amber ring, a ⚠ badge with the
+count, both names on amber plates and a `clash` tag underneath. The same picture appears
+in the exported image, so it survives into the group chat.
+
+Crucially the check runs on the **role, not the position code**. A `LB` and an `LD` are
+the same job under two names and are flagged; so are a `CAM` and a `CDM` competing for a
+single central slot. Matching on the code alone let those sit on one team unnoticed,
+which was the whole thing this is meant to catch.
 
 The warning names the fix:
 
-> ⚠️ **Red** has 2 Centre Backs competing for the same spot — Somya Panda and Tanmay.
-> **Black** has no Centre Back at all. *Move one to Black.*
+> ⚠️ **Red** has 2 left-sided defenders (LB and LD) competing for one spot — Sid and
+> Tanmay. **Black** has no left-sided defender at all. *Move one to Black.*
 
-It only suggests the move when the move actually helps. With three centre backs across
-two sides, shifting one just relocates the clash, so it says so and points at a position
-nobody is covering instead:
-
-> ⚠️ **Red** has 2 Centre Backs competing for the same spot — Somya Panda and Satwik.
-> **Black** already has 1, so moving one across only shifts the clash. *Switch one to
-> Left Defender, which nobody is covering.*
+It only suggests the move when the move actually helps. If the other side already has
+its share, shifting one across just relocates the clash, so it says so and points at a
+position nobody is covering instead.
 
 **Positions, not prices.** Each card shows the player's name and, underneath, the
 position they play — `GK`, `LD`, `CM`, `RF`.
@@ -67,9 +67,14 @@ position they play — `GK`, `LD`, `CM`, `RF`.
 **Even-distribution warnings.** The Balance panel calls out anything that makes the
 sides lopsided:
 
-- **the same position stacked on one side** — the headline check, drawn on the pitch as
-  described above. It's measured against the formation, so two centre backs in a 4-4-2
-  is fine (that formation has two slots) while a third collides.
+- **two players competing for one slot** — the headline check, drawn on the pitch as
+  described above. Matched by **role, not by the position code**, so a `LB` and an `LD`
+  are recognised as the same job and flagged; a `CAM` and a `CDM` compete for a single
+  central slot. Measured against the formation, so two centre backs in a two-man defence
+  is fine while a third collides.
+- **one side hoarding a role** — *"3 of the 4 central midfielders are on Red; Black has
+  1."* A side can field two centre backs perfectly well; the problem is the other side
+  having none. Capacity and fair distribution are different questions.
 - **a position nobody is covering** — *"Red has nobody at Left Defender, Right Defender."*
 - **no goalkeeper** — the one gap worth shouting about, shown in red
 - uneven squad sizes, players still on a bench, players with no team yet
@@ -81,7 +86,15 @@ Each pitch also carries a one-line verdict: **✓ Formation balanced**, or
 `Watkins`, `watkins` and `  Watkins ` are the same person. The server enforces this,
 not just the browser.
 
-**Formations.** The default is **8-a-side 2-3-2** — one keeper, two defenders, three
+**Locking.** The organiser can freeze the board before kick-off — everyone can still
+look, nobody else can change anything. Enforced on the server, not by hiding buttons.
+
+**Recent changes.** A feed of who did what: *"Somya put Nathan in Black"*, *"Tanmay
+swapped Sid and Naval"*. The last 120 changes, kept with the board.
+
+**Formations.** Both teams always field the same number. Changing one side's formation
+to a different size moves the other to match, because comparing an 11-a-side team with
+an 8-a-side one makes every balance verdict meaningless. The default is **8-a-side 2-3-2** — one keeper, two defenders, three
 midfielders, two forwards:
 
 ```
@@ -178,6 +191,7 @@ pitches to attach instead.
 | `ACCESS_CODE` | generated | The code shared in the group. Changing it signs everyone out. |
 | `SESSION_SECRET` | generated | Signs session cookies. Changing it signs everyone out. |
 | `MAX_USERS` | `16` | How many people may edit at once |
+| `ADMIN_CODE` | generated | The organiser code. Grants locking and resetting; keep it to yourself. |
 | `DATABASE_URL` | *(unset)* | Postgres connection string. Set it and the board is kept there instead of `data/state.json` — which is what makes free hosting viable. |
 | `PGSSL_NO_VERIFY` | *(unset)* | Set to `1` only if a provider uses a private CA. |
 

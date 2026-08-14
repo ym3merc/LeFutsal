@@ -1,6 +1,6 @@
 import {
   FORMATIONS, POSITIONS, POSITION_CODES, GROUPS, GROUP_LABEL,
-  formationOf, groupOf, labelOf, anchorCounts, layoutTeam, missingPositions,
+  formationOf, groupOf, labelOf, anchorCounts, layoutTeam, familyOf, FAMILY_LABEL,
 } from './formations.js';
 import { TEAM_COLORS, textOn, outlineOn, isLight, colorName } from './teams.js';
 import { factForToday } from './facts.js';
@@ -183,13 +183,19 @@ function buildStaticUI() {
   $('#btnAuto').addEventListener('click', () => send({ type: 'lineup:auto' }));
 
   const menu = $('#menuSheet');
-  $('#btnMenu').addEventListener('click', (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; });
+  $('#btnMenu').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (menu.hidden) buildMenu(menu);
+    menu.hidden = !menu.hidden;
+  });
   document.addEventListener('click', () => { menu.hidden = true; closeCtxMenu(); });
   menu.addEventListener('click', async (e) => {
     const action = e.target.closest('[data-menu]')?.dataset.menu;
     menu.hidden = true;
     if (action === 'clear' && confirm('Take everyone off both pitches? The squad list stays.')) send({ type: 'lineup:clear' });
-    if (action === 'reset' && confirm('Reset the whole week — every player is removed. Continue?')) send({ type: 'board:reset' });
+    if (action === 'reset' && confirm('Reset the whole week — every player is removed. This cannot be undone. Continue?')) send({ type: 'board:reset' });
+    if (action === 'lock') send({ type: 'board:lock' });
+    if (action === 'unlock') send({ type: 'board:unlock' });
     if (action === 'png') downloadPng();
     if (action === 'logout') { await fetch('/api/logout', { method: 'POST' }); location.reload(); }
   });
@@ -221,6 +227,31 @@ function buildStaticUI() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { selectedId = null; closeCtxMenu(); render(); }
   });
+}
+
+/** The overflow menu depends on who you are and whether the board is frozen. */
+function buildMenu(menu) {
+  const organiser = me?.role === 'organiser';
+  const locked = state?.locked;
+  const items = [];
+
+  if (!locked || organiser) {
+    items.push(['clear', 'Clear the pitches', 'keep everyone on the squad list']);
+  }
+  items.push(['png', 'Download pitch image', 'PNG, good for the group chat']);
+
+  if (organiser) {
+    items.push(locked
+      ? ['unlock', 'Unlock the teams', 'let everyone edit again']
+      : ['lock', 'Lock the teams', 'freeze the lineup before kick-off']);
+    items.push(['reset', 'Reset the week', 'removes every player — cannot be undone', 'danger']);
+  }
+  items.push(['logout', 'Sign out', '']);
+
+  menu.innerHTML = items.map(([act, label, hint, cls]) =>
+    `<button class="menu-item${cls ? ` ${cls}` : ''}" data-menu="${act}">${esc(label)}` +
+    (hint ? `<small>${esc(hint)}</small>` : '') + `</button>`).join('') +
+    (organiser ? '' : `<div class="menu-note">Locking and resetting need the organiser code.</div>`);
 }
 
 /* ══════════════════════════════════════════════════════════════ presence */
@@ -259,11 +290,11 @@ function analyse() {
     const bench = squad.filter((p) => p.benched);
 
     // Where everyone stands, derived from the position they play.
-    const spots = layoutTeam(formation, playing);
+    const { spots, empty } = layoutTeam(formation, playing);
     const conflicts = spots.filter((s) => s.players.length > 1);
     for (const c of conflicts) for (const p of c.players) out.conflictIds.add(p.id);
 
-    const missing = missingPositions(formation, playing);
+    const missing = empty.map((s) => ({ pos: s.pos, family: s.family }));
 
     const groupCount = Object.fromEntries(GROUPS.map((g) => [g, 0]));
     for (const p of playing) groupCount[groupOf(p.position)] += 1;
@@ -285,17 +316,19 @@ function analyse() {
   for (const t of [A, B]) {
     const other = t === A ? B : A;
     for (const c of t.conflicts) {
-      const label = labelOf(c.pos);
+      // Counted by family, not by position code, so a left back and a left
+      // defender are recognised as the same job under two names.
+      const role = FAMILY_LABEL[c.family] ?? labelOf(c.pos);
       const names = c.players.map((p) => esc(p.name)).join(' and ');
-      const otherHas = other.playing.filter((p) => p.position === c.pos).length;
-      const otherRoom = anchorCounts(other.formation)[c.pos] ?? 0;
+      const otherHas = other.playing.filter((p) => familyOf(p.position) === c.family).length;
+      const otherRoom = other.formation.anchors.filter((a) => familyOf(a.pos) === c.family).length;
 
       // Only suggest the swap when it actually clears the clash rather than
       // moving it to the other side.
       let advice;
       if (otherHas + 1 <= Math.max(1, otherRoom)) {
         advice = otherHas === 0
-          ? `<strong>${esc(other.team.name)}</strong> has no ${esc(label)} at all. ` +
+          ? `<strong>${esc(other.team.name)}</strong> has no ${esc(role)} at all. ` +
             `<em>Move one to ${esc(other.team.name)}.</em>`
           : `<em>Move one to ${esc(other.team.name)}.</em>`;
       } else {
@@ -303,16 +336,44 @@ function analyse() {
         advice = `<strong>${esc(other.team.name)}</strong> already has ${otherHas}, so moving one across ` +
           `only shifts the clash. ` + (gap
             ? `<em>Switch one to ${esc(labelOf(gap.pos))}, which nobody is covering.</em>`
-            : `<em>There are more ${esc(label)}s here than either side can field.</em>`);
+            : `<em>There are more ${esc(role)}s here than either side can field.</em>`);
       }
 
+      // Spell out the positions when they differ, so "2 left-sided defenders"
+      // does not look wrong to someone reading LB and LD on the pitch.
+      const codes = [...new Set(c.players.map((p) => p.position))];
+      const detail = codes.length > 1 ? ` (${codes.join(' and ')})` : '';
+
       W('high', '⚠️',
-        `<strong>${esc(t.team.name)}</strong> has ${c.players.length} ${esc(posName(c.pos, c.players.length))} ` +
-        `competing for the same spot — ${names}. ${advice}`);
+        `<strong>${esc(t.team.name)}</strong> has ${c.players.length} ${esc(role)}s${detail} ` +
+        `competing for one spot — ${names}. ${advice}`);
     }
   }
 
-  // 2 — a position in the formation nobody is covering
+  // 2 — one side hoarding a role even though it can field them all.
+  // Two centre backs fit a two-man defence perfectly well; the problem is that
+  // the other side then has none. Capacity and fair distribution are different
+  // questions and the app is about the second one.
+  const families = new Set([...A.playing, ...B.playing].map((p) => familyOf(p.position)));
+  for (const family of families) {
+    const countIn = (t) => t.playing.filter((p) => familyOf(p.position) === family).length;
+    const ca = countIn(A);
+    const cb = countIn(B);
+    if (Math.abs(ca - cb) < 2) continue;
+    const more = ca > cb ? A : B;
+    const less = more === A ? B : A;
+    const role = FAMILY_LABEL[family] ?? family;
+    // A clash on that side already says this louder; don't say it twice.
+    if (more.conflicts.some((c) => c.family === family)) continue;
+
+    W('med', '⚖️',
+      `${Math.max(ca, cb)} of the ${ca + cb} <strong>${esc(role)}s</strong> are on ` +
+      `<strong>${esc(more.team.name)}</strong>; <strong>${esc(less.team.name)}</strong> ` +
+      `${Math.min(ca, cb) === 0 ? 'has none' : `has ${Math.min(ca, cb)}`}. ` +
+      `<em>Move one across to even it up.</em>`);
+  }
+
+  // 3 — a position in the formation nobody is covering
   for (const t of [A, B]) {
     const gaps = t.missing.filter((m) => m.pos !== 'GK');
     if (gaps.length && t.playing.length) {
@@ -384,6 +445,27 @@ function render() {
   $('#activity').textContent = state.updatedBy
     ? `Last change by ${state.updatedBy} · ${new Date(state.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
     : '';
+
+  renderHistory();
+
+  // The server refuses edits when locked; this makes it visible rather than
+  // letting people discover it by being rejected.
+  const frozen = state.locked && me?.role !== 'organiser';
+  $('#lockBanner').hidden = !state.locked;
+  $('#app').classList.toggle('is-locked', frozen);
+  document.body.classList.toggle('locked', frozen);
+}
+
+function renderHistory() {
+  const list = $('#historyList');
+  const entries = state.history ?? [];
+  if (!entries.length) {
+    list.innerHTML = '<li class="history-empty">No changes yet.</li>';
+    return;
+  }
+  const when = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  list.innerHTML = entries.slice(0, 40).map((h) =>
+    `<li><span class="who">${esc(h.by)}</span> ${esc(h.text)}<span class="when">${when(h.at)}</span></li>`).join('');
 }
 
 function setVal(node, v) {

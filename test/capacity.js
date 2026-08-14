@@ -12,9 +12,12 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.argv[2] || process.env.PORT || 3000;
 const BASE = `http://localhost:${PORT}`;
-const CODE = process.argv[3]
-  || process.env.ACCESS_CODE
-  || JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'config.json'), 'utf8')).accessCode;
+const savedConfig = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'config.json'), 'utf8')); }
+  catch { return {}; }
+})();
+const CODE = process.argv[3] || process.env.ACCESS_CODE || savedConfig.accessCode;
+const ADMIN = process.env.ADMIN_CODE || savedConfig.adminCode;
 
 const MAX = 16;
 const results = [];
@@ -23,21 +26,42 @@ const ok = (label, pass, extra = '') => {
   console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${extra ? `  — ${extra}` : ''}`);
 };
 
-async function login(name) {
+async function login(name, code = CODE) {
   const res = await fetch(`${BASE}/api/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, code: CODE }),
+    body: JSON.stringify({ name, code }),
   });
   if (!res.ok) throw new Error(`login failed for ${name}: ${(await res.json()).error}`);
-  return res.headers.getSetCookie()[0].split(';')[0];
+  return { cookie: res.headers.getSetCookie()[0].split(';')[0], user: (await res.json()).user };
+}
+const cookieFor = async (name, code) => (await login(name, code)).cookie;
+
+/**
+ * Wait for a broadcast that actually shows what we are looking for.
+ * Listening for merely the *next* state is racy: the setup steps before an
+ * assertion each broadcast too, and one of those can arrive first.
+ */
+function awaitState(socket, matches, ms = 3000) {
+  return new Promise((resolve) => {
+    if (socket.lastState && matches(socket.lastState)) return resolve(socket.lastState);
+    const onState = (st) => {
+      if (!matches(st)) return;
+      socket.off('state', onState);
+      resolve(st);
+    };
+    socket.on('state', onState);
+    setTimeout(() => { socket.off('state', onState); resolve(null); }, ms);
+  });
 }
 
 function connect(cookie) {
   return new Promise((resolve) => {
     const s = io(BASE, { path: '/socket.io', extraHeaders: { Cookie: cookie }, transports: ['websocket'] });
-    // presence lands immediately after welcome, so latch it rather than await it
+    // presence and state both land right after welcome, so latch them rather
+    // than provoking a fresh broadcast later
     s.on('presence', (p) => { s.lastPresence = p; });
+    s.on('state', (st) => { s.lastState = st; });
     let settled = false;
     const done = (r) => { if (!settled) { settled = true; resolve(r); } };
     s.on('welcome', () => done({ socket: s, accepted: true }));
@@ -67,7 +91,7 @@ try {
 
   // 3 — the board fills up to exactly MAX distinct people.
   // Anyone already editing (a real browser tab) counts, so measure first.
-  const probe = await connect(await login('Probe'));
+  const probe = await connect(await cookieFor('Probe'));
   sockets.push(probe.socket);
   await new Promise((r) => setTimeout(r, 250));
   const already = probe.socket.lastPresence?.users.length ?? 1;
@@ -76,16 +100,24 @@ try {
 
   let accepted = 0;
   for (let i = 1; i <= room; i++) {
-    const r = await connect(await login(`Player${i}`));
+    const r = await connect(await cookieFor(`Player${i}`));
     sockets.push(r.socket);
     if (r.accepted) accepted += 1;
   }
   ok(`the board fills to ${MAX} distinct people`, accepted === room, `${already + accepted} of ${MAX} in`);
 
   // 4 — one more than the cap is turned away
-  const extra = await connect(await login('OneTooMany'));
+  const extra = await connect(await cookieFor('OneTooMany'));
   sockets.push(extra.socket);
   ok(`person number ${MAX + 1} is turned away`, !extra.accepted && extra.reason === 'full', extra.reason);
+
+  // Sweep up after any earlier run that was killed before its cleanup ran.
+  // Test players all carry a recognisable prefix, so this can never touch a
+  // real squad.
+  const TEST_NAME = /^(Sub|SwapA|SwapB|NoPos)-\d+$/;
+  const stale = (probe.socket.lastState?.players ?? []).filter((p) => TEST_NAME.test(p.name));
+  for (const p of stale) await new Promise((r) => sockets[0].emit('op', { type: 'player:remove', id: p.id }, r));
+  if (stale.length) console.log(`      (swept ${stale.length} leftovers from an interrupted run)`);
 
   // 5 — an edit from one client reaches the others
   const listener = sockets[5];
@@ -96,6 +128,7 @@ try {
   });
   const s1 = await Promise.race([heard, new Promise((r) => setTimeout(() => r(null), 3000))]);
   ok('an edit by one person reaches the others', !!s1 && s1.players.some((p) => p.name === name));
+  void s1;
 
   // 6 — duplicate names are refused (pass a position, or this would trip the
   // position check instead and pass for the wrong reason)
@@ -120,15 +153,15 @@ try {
   await send(0, { type: 'player:assign', id: one.id, team: 'A', benched: true });
   await send(0, { type: 'player:assign', id: two.id, team: 'B', benched: true });
 
-  const swapped = await new Promise((r) => {
-    sockets[1].once('state', r);
-    sockets[0].emit('op', { type: 'player:swap', a: one.id, b: two.id });
-  });
-  const after = (id) => swapped.players.find((p) => p.id === id);
-  ok('swapping two players trades their sides',
-    after(one.id).team === 'B' && after(two.id).team === 'A',
-    `${after(one.id).team}/${after(two.id).team}`);
+  await send(0, { type: 'player:swap', a: one.id, b: two.id });
+  const swapped = await awaitState(sockets[1], (st) =>
+    st.players.find((p) => p.id === one.id)?.team === 'B'
+    && st.players.find((p) => p.id === two.id)?.team === 'A');
   ok('a swap reaches the other collaborators', !!swapped);
+  const after = (id) => swapped?.players.find((p) => p.id === id);
+  ok('swapping two players trades their sides',
+    after(one.id)?.team === 'B' && after(two.id)?.team === 'A',
+    `${after(one.id)?.team}/${after(two.id)?.team}`);
 
   const self = await send(0, { type: 'player:swap', a: one.id, b: one.id });
   ok('a player cannot be swapped with themselves', !!self?.error, self?.error);
@@ -137,6 +170,55 @@ try {
   await send(0, { type: 'player:assign', id: two.id, team: 'A', benched: true });
   const samePlace = await send(0, { type: 'player:swap', a: one.id, b: two.id });
   ok('swapping two players already in the same place is refused', !!samePlace?.error, samePlace?.error);
+
+  // 9 — organiser rights and locking.
+  // The board is full from step 3, so free a slot before signing the organiser
+  // in. It has to be a connected one — the last entry is the client that was
+  // already turned away, and closing that frees nothing.
+  const reserved = new Set([0, 1, 2, 3, 5]);            // sockets used above
+  const spare = sockets.findLast((s, i) => s.connected && !reserved.has(i));
+  if (spare) spare.close();
+  await new Promise((r) => setTimeout(r, 400));
+
+  const orgSession = await login('TestOrganiser', ADMIN);
+  ok('the organiser code grants the organiser role', orgSession.user?.role === 'organiser', orgSession.user?.role);
+  const collabSession = await login('TestMate', CODE);
+  ok('the shared code grants only collaborator', collabSession.user?.role === 'collaborator', collabSession.user?.role);
+
+  const org = await connect(orgSession.cookie);
+  sockets.push(org.socket);
+  const asOrg = (op) => new Promise((r) => org.socket.emit('op', op, r));
+
+  ok('a collaborator cannot lock the board',
+    (await send(0, { type: 'board:lock' }))?.error?.includes('organiser'));
+  ok('a collaborator cannot reset the week',
+    (await send(0, { type: 'board:reset' }))?.error?.includes('organiser'));
+
+  ok('an organiser can lock the board', !!(await asOrg({ type: 'board:lock' }))?.ok);
+  // The bench has no capacity limit, so this isolates the lock from the team cap.
+  ok('a locked board refuses a collaborator',
+    (await send(0, { type: 'player:assign', id: one.id, team: 'B', benched: true }))?.error?.includes('locked'));
+  ok('a locked board still refuses a collaborator deleting someone',
+    (await send(0, { type: 'player:remove', id: one.id }))?.error?.includes('locked'));
+  ok('the organiser can still edit a locked board',
+    !!(await asOrg({ type: 'player:assign', id: one.id, team: 'A', benched: true }))?.ok);
+  ok('a collaborator cannot unlock',
+    (await send(0, { type: 'board:unlock' }))?.error?.includes('organiser'));
+  ok('the organiser can unlock', !!(await asOrg({ type: 'board:unlock' }))?.ok);
+  ok('editing works again once unlocked',
+    !!(await send(0, { type: 'player:assign', id: one.id, team: null }))?.ok);
+
+  // 10 — history records who did what
+  await asOrg({ type: 'player:position', id: one.id, position: 'ST' });
+  const logged = await awaitState(sockets[1], (st) =>
+    (st.history ?? []).some((h) => h.by === 'TestOrganiser' && h.text.includes('to ST'))) ?? { history: [] };
+  const feed = (logged.history ?? []).map((h) => `${h.by}: ${h.text}`);
+  ok('a change is recorded in the history', feed.some((l) => l.includes('TestOrganiser') && l.includes('ST')), feed[0]);
+  ok('the lock and unlock are in the history',
+    feed.some((l) => l.includes('locked the teams')) && feed.some((l) => l.includes('unlocked the teams')));
+  ok('history entries carry who and when',
+    (logged.history ?? []).every((h) => typeof h.by === 'string' && typeof h.at === 'number'));
+  ok('history does not grow without bound', (logged.history ?? []).length <= 120, `${logged.history?.length} entries`);
 } catch (err) {
   console.error('ERROR', err.message);
   results.push(false);

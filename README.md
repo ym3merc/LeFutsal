@@ -204,11 +204,14 @@ Edit the sheet: http://localhost:3000
 ```
 
 **Open WhatsApp** launches WhatsApp with that message pre-filled — pick your group and
-hit send. **Copy text** puts it on the clipboard. **Download image** saves a PNG of both
-pitches to attach instead. It is drawn for a phone screen, where the picture is scaled
-to fit and only *relative* size matters: names are the largest type on the pitch, each
-position sits on a dark pill so it stays readable over the grass, and the whole thing
-renders at 2× so it stays sharp when someone zooms in.
+hit send. **Copy text** puts it on the clipboard. **Download image** saves a PNG built for sharing: **one portrait pitch with both sides
+facing each other**, a kit-coloured VS header, numbered shirts running 1 down to the far
+keeper, and a name plate under every player. It is drawn for a phone screen, where the
+picture is scaled to fit and only *relative* size matters — names are the largest type on
+the grass — and rendered at 3× so it survives a chat app re-encoding it.
+
+The layout follows the squad: any formation, any number of players, and a position clash
+still shows as overlapping discs with a warning.
 
 > WhatsApp has no API that can post into a normal group chat — Meta's Cloud API only
 > sends to individual numbers, and only from an approved business account with approved

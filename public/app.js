@@ -1229,38 +1229,82 @@ function openShare() {
 
 /* ═══════════════════════════════════════════════════════════ PNG for chat */
 /**
- * The shared image is read on a phone, where it is scaled to the screen width —
- * so what matters is how big a name is *relative to the picture*, not how many
- * pixels it has. Everything below is sized in logical units and the canvas is
- * then rendered at SCALE for sharpness when someone zooms in.
+ * The shared image: one pitch, both sides facing each other, drawn portrait so
+ * it fills a phone screen.
+ *
+ * Everything is laid out in logical units and the canvas is rendered at SCALE,
+ * so the picture stays sharp when someone zooms in or a chat app re-encodes it.
  */
-const PNG_SCALE = 2;
+const PNG_SCALE = 3;
+
+/** Where a player stands on the combined pitch, as a percentage of it. */
+function combinedPoint(spot, onTop) {
+  // A formation is written from its own team's view: y=90 is their goal, y=20 is
+  // the opposition's. The top side defends the top of the image and attacks
+  // downward, so their coordinates are flipped — and with them their left and
+  // right, which is why x is mirrored too.
+  return onTop
+    ? { x: 100 - spot.x, y: (100 - spot.y) / 2 }
+    : { x: spot.x, y: 50 + spot.y / 2 };
+}
 
 function downloadPng() {
   const a = analyse();
-  const W = 1220;
-  const H = 940;
+  const top = a.teams.A;
+  const bottom = a.teams.B;
+
+  const W = 900;
+  const META_H = 46;
+  const HEAD_H = 96;
+  const PITCH_H = 1300;
+  const benchRows = [top, bottom].filter((t) => t.bench.length).length;
+  const FOOT_H = benchRows ? 16 + benchRows * 30 : 18;
+  const H = META_H + HEAD_H + PITCH_H + FOOT_H;
+
   const c = document.createElement('canvas');
   c.width = W * PNG_SCALE;
   c.height = H * PNG_SCALE;
   const g = c.getContext('2d');
-  g.scale(PNG_SCALE, PNG_SCALE);          // draw in logical units from here on
+  g.scale(PNG_SCALE, PNG_SCALE);
+  g.textBaseline = 'alphabetic';
 
   g.fillStyle = '#0b1220';
   g.fillRect(0, 0, W, H);
-  g.fillStyle = '#e8eefc';
-  g.font = '700 36px "Segoe UI", system-ui, sans-serif';
-  g.fillText(state.meta.title || 'Weekly Football', 32, 52);
-  g.fillStyle = '#93a2c4';
-  g.font = '400 20px "Segoe UI", system-ui, sans-serif';
-  g.fillText([prettyDate(state.meta.date), prettyTime(state.meta.time), state.meta.venue].filter(Boolean).join('  ·  '), 32, 82);
 
-  const pad = 26;
-  const gap = 16;
-  const pw = (W - pad * 2 - gap) / 2;
-  const ph = H - 118 - pad;
-  drawTeam(g, a.teams.A, pad, 108, pw, ph);
-  drawTeam(g, a.teams.B, pad + pw + gap, 108, pw, ph);
+  // ── when and where, small, above the teams
+  const meta = [state.meta.title, prettyDate(state.meta.date), prettyTime(state.meta.time), state.meta.venue]
+    .filter(Boolean).join('   ·   ');
+  g.fillStyle = '#93a2c4';
+  g.font = '600 20px "Segoe UI", system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.fillText(clip(g, meta, W - 40), W / 2, 30);
+
+  drawVersusBar(g, 16, META_H, W - 32, HEAD_H - 12, top, bottom);
+
+  const py = META_H + HEAD_H;
+  drawFullPitch(g, 16, py, W - 32, PITCH_H);
+
+  // ── shirt numbers run down the image, 1 at the top goal
+  const placed = [];
+  for (const [t, onTop] of [[top, true], [bottom, false]]) {
+    for (const spot of t.spots) {
+      placed.push({ t, spot, at: combinedPoint(spot, onTop) });
+    }
+  }
+  placed.sort((p, q) => p.at.y - q.at.y || p.at.x - q.at.x);
+
+  let shirt = 1;
+  const px = 16;
+  const pw = W - 32;
+  for (const entry of placed) {
+    entry.number = shirt;
+    shirt += entry.spot.players.length;
+  }
+  for (const entry of placed) {
+    drawPlayerSpot(g, entry, px, py, pw, PITCH_H);
+  }
+
+  drawBench(g, 16, py + PITCH_H + 6, W - 32, [top, bottom]);
 
   c.toBlob((blob) => {
     const url = URL.createObjectURL(blob);
@@ -1273,140 +1317,282 @@ function downloadPng() {
   }, 'image/png');
 }
 
-function drawTeam(g, t, x, y, w, h) {
-  const headH = 48;
-  g.fillStyle = '#162034';
-  roundRect(g, x, y, w, h, 12);
-  g.fill();
+/** The header: each side's kit and name, with a VS badge between them. */
+function drawVersusBar(g, x, y, w, h, top, bottom) {
+  const r = h / 2;
+  g.save();
+  roundRect(g, x, y, w, h, r);
+  g.clip();
 
-  g.fillStyle = t.team.color;
-  roundRect(g, x + 14, y + 15, 16, 16, 4);
-  g.fill();
-  g.strokeStyle = outlineOn(t.team.color);
-  g.lineWidth = 1;
+  for (const [i, t] of [top, bottom].entries()) {
+    g.fillStyle = t.team.color;
+    g.fillRect(x + (i * w) / 2, y, w / 2, h);
+  }
+  g.restore();
+  g.strokeStyle = 'rgba(255,255,255,.18)';
+  g.lineWidth = 1.5;
+  roundRect(g, x, y, w, h, r);
   g.stroke();
-  g.fillStyle = '#e8eefc';
-  g.font = '700 23px "Segoe UI", system-ui, sans-serif';
-  g.fillText(t.team.name, x + 40, y + 31);
-  g.fillStyle = '#93a2c4';
-  g.font = '600 17px "Segoe UI", system-ui, sans-serif';
-  g.fillText(`${t.formation.name} · ${t.squad.length} players`, x + 40 + g.measureText(t.team.name).width + 34, y + 31);
 
-  const px = x + 10;
-  const py = y + headH;
-  const pw = w - 20;
-  const benchH = t.bench.length ? 50 : 16;
-  const phh = h - headH - benchH - 10;
-
-  // How close together this formation packs players decides how wide a name
-  // plate can be before two of them touch.
-  let closest = 100;
-  for (const a of t.spots) {
-    for (const b of t.spots) {
-      if (a === b || Math.abs(a.y - b.y) > 12) continue;
-      closest = Math.min(closest, Math.abs(a.x - b.x));
-    }
+  for (const [i, t] of [top, bottom].entries()) {
+    const half = x + (i * w) / 2;
+    const ink = textOn(t.team.color);
+    drawShirtIcon(g, half + (i === 0 ? 30 : w / 2 - 74), y + h / 2 - 22, 44, t.team.color, ink);
+    g.fillStyle = ink;
+    g.font = '800 26px "Segoe UI", system-ui, sans-serif';
+    g.textAlign = i === 0 ? 'left' : 'right';
+    const label = `TEAM ${t.team.name.toUpperCase()}`;
+    g.fillText(clip(g, label, w / 2 - 120), i === 0 ? half + 86 : half + w / 2 - 86, y + h / 2 + 9);
   }
-  const plateMax = Math.max(96, Math.min(190, (closest / 100) * pw - 8));
 
-  const stripes = 9;
-  for (let i = 0; i < stripes; i++) {
-    g.fillStyle = i % 2 ? '#1c9145' : '#1f9c4a';
-    g.fillRect(px, py + (phh / stripes) * i, pw, phh / stripes + 1);
-  }
-  g.strokeStyle = 'rgba(255,255,255,.5)';
+  // VS badge, straddling the join
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  g.beginPath();
+  g.arc(cx, cy, r - 4, 0, Math.PI * 2);
+  g.fillStyle = '#0b1220';
+  g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.35)';
   g.lineWidth = 2;
-  g.strokeRect(px + 6, py + 6, pw - 12, phh - 12);
-  g.beginPath();
-  g.moveTo(px + 6, py + phh / 2);
-  g.lineTo(px + pw - 6, py + phh / 2);
   g.stroke();
+  g.fillStyle = '#ffffff';
+  g.font = '800 22px "Segoe UI", system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.fillText('VS', cx, cy + 8);
+}
+
+function drawShirtIcon(g, x, y, size, color, ink) {
+  const s = size / 48;
+  g.save();
+  g.translate(x, y);
+  g.scale(s, s);
   g.beginPath();
-  g.arc(px + pw / 2, py + phh / 2, pw * 0.13, 0, Math.PI * 2);
+  g.moveTo(12, 7); g.lineTo(18.5, 4);
+  g.quadraticCurveTo(24, 8.5, 29.5, 4);
+  g.lineTo(36, 7); g.lineTo(45, 13.5); g.lineTo(39.5, 20.5); g.lineTo(36.5, 18);
+  g.lineTo(36.5, 44); g.lineTo(11.5, 44); g.lineTo(11.5, 18); g.lineTo(8.5, 20.5);
+  g.lineTo(3, 13.5); g.closePath();
+  g.fillStyle = color;
+  g.fill();
+  g.strokeStyle = ink === '#ffffff' ? 'rgba(255,255,255,.75)' : 'rgba(15,23,42,.65)';
+  g.lineWidth = 2;
   g.stroke();
-  g.strokeRect(px + pw * 0.2, py + 6, pw * 0.6, phh * 0.14);
-  g.strokeRect(px + pw * 0.2, py + phh - 6 - phh * 0.14, pw * 0.6, phh * 0.14);
+  g.restore();
+}
 
-  for (const spot of t.spots) {
-    const cx = px + (spot.x / 100) * pw;
-    // Names and positions hang below each marker, so the rows are squeezed into
-    // slightly less than the full height. Without this the keeper — who stands
-    // on the goal line — would have their labels printed off the grass.
-    const cy = py + 8 + (spot.y / 100) * (phh - 86);
-    const clash = spot.players.length > 1;
+/** A full pitch seen from above: both goals, both boxes, mown stripes. */
+function drawFullPitch(g, x, y, w, h) {
+  g.save();
+  roundRect(g, x, y, w, h, 14);
+  g.clip();
 
-    // Overlapping discs, so a clash reads the same way in the image as on screen.
-    // Wide enough apart that both sets of initials stay legible.
-    spot.players.forEach((p, i) => {
-      const ox = cx + (i - (spot.players.length - 1) / 2) * 32;
-      g.beginPath();
-      g.arc(ox, cy - 10, 24, 0, Math.PI * 2);
-      g.fillStyle = t.team.color;
-      g.fill();
-      g.strokeStyle = clash ? '#ffc247' : outlineOn(t.team.color);
-      g.lineWidth = clash ? 3 : 2;
-      g.stroke();
-      g.fillStyle = textOn(t.team.color);
-      g.font = '800 17px "Segoe UI", system-ui, sans-serif';
-      g.textAlign = 'center';
-      g.fillText(initials(p.name), ox, cy - 4);
-    });
-
-    if (clash) {
-      // A warning triangle sitting above the cluster, drawn rather than typed so
-      // it renders the same everywhere.
-      const tx = cx + (spot.players.length * 32) / 2 + 4;
-      const ty = cy - 34;
-      g.beginPath();
-      g.moveTo(tx, ty - 10);
-      g.lineTo(tx + 11, ty + 9);
-      g.lineTo(tx - 11, ty + 9);
-      g.closePath();
-      g.fillStyle = '#ffc247';
-      g.fill();
-      g.strokeStyle = '#7a5200';
-      g.lineWidth = 1.5;
-      g.stroke();
-      g.fillStyle = '#4a3200';
-      g.font = '800 13px "Segoe UI", system-ui, sans-serif';
-      g.textAlign = 'center';
-      g.fillText('!', tx, ty + 7);
-    }
-
-    // The name is the thing people actually read off a shared image, so it gets
-    // the largest type on the pitch.
-    let ny = cy + 20;
-    for (const p of spot.players) {
-      g.font = '700 20px "Segoe UI", system-ui, sans-serif';
-      const tw = Math.min(g.measureText(p.name).width + 18, plateMax);
-      g.fillStyle = clash ? '#fff4d6' : '#fff';
-      roundRect(g, cx - tw / 2, ny, tw, 28, 6);
-      g.fill();
-      if (clash) { g.strokeStyle = '#ffc247'; g.lineWidth = 2; g.stroke(); }
-      g.fillStyle = '#0d1526';
-      g.textAlign = 'center';
-      g.fillText(clip(g, p.name, tw - 12), cx, ny + 20);
-      ny += 31;
-    }
-    g.font = '700 15px "Segoe UI", system-ui, sans-serif';
-    g.fillStyle = clash ? '#ffc247' : '#e8f0ff';
-    const posText = clash ? `${spot.pos} · clash` : spot.pos;
-    // A dark pill behind the position keeps it readable over the grass.
-    const pwid = g.measureText(posText).width + 12;
-    g.fillStyle = 'rgba(6, 22, 12, .55)';
-    roundRect(g, cx - pwid / 2, ny + 1, pwid, 20, 5);
-    g.fill();
-    g.fillStyle = clash ? '#ffc247' : '#e8f0ff';
-    g.textAlign = 'center';
-    g.fillText(posText, cx, ny + 16);
-    g.textAlign = 'left';
+  const bands = 14;
+  for (let i = 0; i < bands; i++) {
+    g.fillStyle = i % 2 ? '#2a9b4f' : '#249048';
+    g.fillRect(x, y + (h / bands) * i, w, h / bands + 1);
   }
 
-  if (t.bench.length) {
-    g.fillStyle = '#93a2c4';
-    g.font = '600 16px "Segoe UI", system-ui, sans-serif';
+  const line = 'rgba(255,255,255,.85)';
+  g.strokeStyle = line;
+  g.lineWidth = 3;
+
+  const m = 22;                                   // margin from the card edge
+  const px = x + m;
+  const py = y + m;
+  const pw = w - m * 2;
+  const ph = h - m * 2;
+
+  g.strokeRect(px, py, pw, ph);
+
+  g.beginPath();
+  g.moveTo(px, py + ph / 2);
+  g.lineTo(px + pw, py + ph / 2);
+  g.stroke();
+
+  g.beginPath();
+  g.arc(px + pw / 2, py + ph / 2, pw * 0.145, 0, Math.PI * 2);
+  g.stroke();
+  g.beginPath();
+  g.arc(px + pw / 2, py + ph / 2, 5, 0, Math.PI * 2);
+  g.fillStyle = line;
+  g.fill();
+
+  const boxW = pw * 0.58;
+  const boxH = ph * 0.15;
+  const sixW = pw * 0.30;
+  const sixH = ph * 0.062;
+
+  for (const end of [0, 1]) {
+    const flip = end === 0 ? 1 : -1;
+    const edge = end === 0 ? py : py + ph;
+
+    g.strokeStyle = line;
+    g.lineWidth = 3;
+    g.strokeRect(px + (pw - boxW) / 2, end === 0 ? edge : edge - boxH, boxW, boxH);
+    g.strokeRect(px + (pw - sixW) / 2, end === 0 ? edge : edge - sixH, sixW, sixH);
+
+    const spotY = edge + flip * ph * 0.105;
+    g.beginPath();
+    g.arc(px + pw / 2, spotY, 5, 0, Math.PI * 2);
+    g.fillStyle = line;
+    g.fill();
+
+    // the D outside the penalty area
+    g.beginPath();
+    g.arc(px + pw / 2, spotY, pw * 0.145,
+      end === 0 ? 0.22 * Math.PI : 1.22 * Math.PI,
+      end === 0 ? 0.78 * Math.PI : 1.78 * Math.PI);
+    g.strokeStyle = line;
+    g.stroke();
+
+    // corner arcs
+    for (const side of [0, 1]) {
+      g.beginPath();
+      g.arc(side === 0 ? px : px + pw, edge, 18,
+        end === 0 ? (side === 0 ? 0 : 0.5 * Math.PI) : (side === 0 ? 1.5 * Math.PI : Math.PI),
+        end === 0 ? (side === 0 ? 0.5 * Math.PI : Math.PI) : (side === 0 ? 2 * Math.PI : 1.5 * Math.PI));
+      g.stroke();
+    }
+
+    drawGoal(g, px + pw / 2, edge, pw * 0.20, m * 0.8, end === 0 ? -1 : 1);
+  }
+
+  g.restore();
+}
+
+/** A goal with netting, sitting behind the goal line. */
+function drawGoal(g, cx, lineY, width, depth, dir) {
+  const left = cx - width / 2;
+  const back = lineY + dir * depth;
+  g.save();
+  g.strokeStyle = 'rgba(255,255,255,.95)';
+  g.lineWidth = 3;
+  g.strokeRect(left, Math.min(lineY, back), width, depth);
+
+  g.strokeStyle = 'rgba(255,255,255,.45)';
+  g.lineWidth = 1;
+  for (let i = 1; i < 10; i++) {
+    const gx = left + (width / 10) * i;
+    g.beginPath();
+    g.moveTo(gx, lineY);
+    g.lineTo(gx, back);
+    g.stroke();
+  }
+  for (let i = 1; i < 4; i++) {
+    const gy = lineY + (dir * depth * i) / 4;
+    g.beginPath();
+    g.moveTo(left, gy);
+    g.lineTo(left + width, gy);
+    g.stroke();
+  }
+  g.restore();
+}
+
+/** A numbered disc with the player's name beneath it. */
+function drawPlayerSpot(g, entry, px, py, pw, ph) {
+  const { t, spot, at } = entry;
+  const clash = spot.players.length > 1;
+  const R = 30;
+
+  // Names hang below their disc, so the rows are squeezed into less than the
+  // full height: without the bottom inset the far keeper — who stands on the
+  // goal line — would have their name printed off the pitch.
+  const insetTop = 42;
+  const insetBottom = 96 + (spot.players.length - 1) * 39;
+  const cx = px + (at.x / 100) * pw;
+  const cy = py + insetTop + (at.y / 100) * (ph - insetTop - insetBottom);
+
+  spot.players.forEach((p, i) => {
+    const ox = cx + (i - (spot.players.length - 1) / 2) * 40;
+    g.beginPath();
+    g.arc(ox, cy, R, 0, Math.PI * 2);
+    g.fillStyle = t.team.color;
+    g.fill();
+    g.lineWidth = clash ? 5 : 3;
+    g.strokeStyle = clash ? '#ffc247' : 'rgba(255,255,255,.9)';
+    g.stroke();
+
+    g.fillStyle = textOn(t.team.color);
+    g.font = '800 30px "Segoe UI", system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText(String(entry.number + i), ox, cy + 11);
+  });
+
+  // name plate — the thing people actually read
+  let ny = cy + R + 10;
+  for (const [i, p] of spot.players.entries()) {
+    const nameText = p.name.toUpperCase();
+    g.font = '800 21px "Segoe UI", system-ui, sans-serif';
+    const nameW = g.measureText(nameText).width;
+    g.font = '700 16px "Segoe UI", system-ui, sans-serif';
+    const posW = g.measureText(spot.pos).width;
+
+    const padX = 14;
+    const gapX = 9;
+    const boxW = Math.min(nameW + posW + gapX + padX * 2, pw * 0.30);
+    const boxH = 34;
+
+    g.fillStyle = clash ? 'rgba(74, 50, 0, .92)' : 'rgba(8, 18, 12, .82)';
+    roundRect(g, cx - boxW / 2, ny, boxW, boxH, 8);
+    g.fill();
+    if (clash) {
+      g.strokeStyle = '#ffc247';
+      g.lineWidth = 2;
+      g.stroke();
+    }
+
+    const inner = boxW - padX * 2;
+    g.font = '800 21px "Segoe UI", system-ui, sans-serif';
+    const shownName = clip(g, nameText, inner - posW - gapX);
+    const shownW = g.measureText(shownName).width;
+    const startX = cx - (shownW + gapX + posW) / 2;
+
     g.textAlign = 'left';
-    g.fillText(clip(g, `Bench: ${t.bench.map((p) => p.name).join(', ')}`, w - 28), x + 14, y + h - 18);
+    g.fillStyle = '#ffffff';
+    g.fillText(shownName, startX, ny + 23);
+    g.font = '700 16px "Segoe UI", system-ui, sans-serif';
+    g.fillStyle = clash ? '#ffc247' : 'rgba(255,255,255,.55)';
+    g.fillText(spot.pos, startX + shownW + gapX, ny + 23);
+
+    ny += boxH + 5;
+    void i;
+    void p;
+  }
+
+  if (clash) {
+    const tx = cx + (spot.players.length * 40) / 2 + 6;
+    const ty = cy - R - 6;
+    g.beginPath();
+    g.moveTo(tx, ty - 12);
+    g.lineTo(tx + 13, ty + 10);
+    g.lineTo(tx - 13, ty + 10);
+    g.closePath();
+    g.fillStyle = '#ffc247';
+    g.fill();
+    g.strokeStyle = '#7a5200';
+    g.lineWidth = 2;
+    g.stroke();
+    g.fillStyle = '#4a3200';
+    g.font = '800 15px "Segoe UI", system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('!', tx, ty + 8);
+  }
+}
+
+function drawBench(g, x, y, w, teams) {
+  let ny = y + 22;
+  g.textAlign = 'left';
+  for (const t of teams) {
+    if (!t.bench.length) continue;
+    g.font = '700 17px "Segoe UI", system-ui, sans-serif';
+    g.fillStyle = t.team.color;
+    const label = `${t.team.name} bench: `;
+    g.fillText(label, x + 6, ny);
+    g.font = '600 17px "Segoe UI", system-ui, sans-serif';
+    g.fillStyle = '#93a2c4';
+    g.fillText(clip(g, t.bench.map((p) => p.name).join(', '), w - g.measureText(label).width - 20),
+      x + 6 + g.measureText(label).width, ny);
+    ny += 30;
   }
 }
 

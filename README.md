@@ -19,10 +19,13 @@ The console prints the URL and the access code:
   Local:       http://localhost:3000
   Access code: XXXX-XXXX
   Capacity:    16 people at once
+  Board saved: file (…/data/state.json)
 ```
 
-Share both in the group. The code and the session secret are generated once and kept
-in `data/config.json`, so they survive restarts.
+Share the URL and that code in the group. Both the code and the session secret are
+generated on first run and kept in `data/config.json`, which is gitignored — they are
+credentials, so keep them out of the repo and out of screenshots. Override either with
+the `ACCESS_CODE` / `SESSION_SECRET` environment variables when deploying.
 
 ## What it does
 

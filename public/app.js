@@ -574,6 +574,7 @@ function spotNode(t, spot, a) {
     const p = spot.players[0];
     node.dataset.player = p.id;
     node.tabIndex = 0;
+    if (selectedId === p.id) node.classList.add('selected');
     node.innerHTML =
       `<div class="shirt-box">${shirtSVG(t.team.color, initials(p.name))}` +
       `<button class="x" title="Send ${esc(p.name)} back to the squad" aria-label="Send ${esc(p.name)} back to the squad">✕</button></div>` +
@@ -591,13 +592,18 @@ function spotNode(t, spot, a) {
   const label = labelOf(spot.pos);
   const names = spot.players.map((p) => p.name).join(' and ');
 
+  // Each shirt in the pile is grabbable in its own right, so a stacked player
+  // can be dragged out by their shirt and not only by their name plate.
   const shirts = spot.players
-    .map((p, i) => `<span class="stack-shirt" style="z-index:${spot.players.length - i}">
+    .map((p, i) => `<span class="stack-shirt${selectedId === p.id ? ' selected' : ''}"
+        data-player="${p.id}" tabindex="0" style="z-index:${spot.players.length - i}"
+        title="${esc(p.name)} — ${esc(label)}"
+        aria-label="${esc(p.name)}, ${esc(label)}, ${esc(t.team.name)}, position clash. Press Enter for options.">
         ${shirtSVG(t.team.color, initials(p.name))}</span>`)
     .join('');
 
   const plates = spot.players.map((p) => `
-    <div class="plate" data-player="${p.id}" tabindex="0"
+    <div class="plate${selectedId === p.id ? ' selected' : ''}" data-player="${p.id}" tabindex="0"
          aria-label="${esc(p.name)}, ${esc(label)}, ${esc(t.team.name)}, position clash. Press Enter for options.">
       <div class="nm">${esc(p.name)}</div>
     </div>`).join('');
@@ -781,13 +787,29 @@ function installDragEngine() {
   const clearHot = () => {
     $$('.drop-hot').forEach((n) => n.classList.remove('drop-hot'));
     $$('.anchor-target').forEach((n) => n.classList.remove('anchor-target'));
+    $$('.swap-target').forEach((n) => n.classList.remove('swap-target'));
   };
 
-  const hitTest = (x, y) => {
+  /** What is under the pointer, ignoring the ghost that follows it. */
+  const under = (x, y) => {
     if (drag?.ghost) drag.ghost.style.display = 'none';
     const node = document.elementFromPoint(x, y);
     if (drag?.ghost) drag.ghost.style.display = '';
-    return node?.closest?.('[data-drop]') ?? null;
+    return node;
+  };
+
+  const hitTest = (x, y) => under(x, y)?.closest?.('[data-drop]') ?? null;
+
+  /**
+   * Another player under the pointer, if trading places with them would mean
+   * anything. Dropping onto someone already in the same place is left to fall
+   * through to the ordinary drop, where it is a no-op.
+   */
+  const hitPlayer = (x, y, draggedId) => {
+    const node = under(x, y)?.closest?.('[data-player]');
+    const id = node?.dataset.player;
+    if (!id || id === draggedId) return null;
+    return canSwap(playerById(draggedId), playerById(id)) ? { id, node } : null;
   };
 
   document.addEventListener('pointerdown', (e) => {
@@ -821,8 +843,18 @@ function installDragEngine() {
     drag.ghost.style.top = `${e.clientY}px`;
 
     clearHot();
-    const target = hitTest(e.clientX, e.clientY);
     const tag = drag.ghost.querySelector('.ps');
+
+    // Landing on another player trades their places, so that wins over the
+    // pitch underneath them.
+    const swap = hitPlayer(e.clientX, e.clientY, drag.id);
+    if (swap) {
+      swap.node.classList.add('swap-target');
+      tag.textContent = `⇄ ${playerById(swap.id).name}`;
+      return;
+    }
+
+    const target = hitTest(e.clientX, e.clientY);
     if (!target) { tag.textContent = drag.player.position; return; }
     target.classList.add('drop-hot');
 
@@ -846,10 +878,14 @@ function installDragEngine() {
     clearHot();
     d.src.classList.remove('dragging');
 
-    if (!d.moved) {                       // a tap: select, or place the current selection
-      const target = e.target?.closest?.('[data-drop]') ?? null;
-      if (selectedId && selectedId !== d.id && target) {
-        dropOn(selectedId, target);
+    if (!d.moved) {                       // a tap: select, or act on the selection
+      if (selectedId && selectedId !== d.id) {
+        // Tapping a second player trades their places, matching the drag gesture.
+        if (canSwap(playerById(selectedId), playerById(d.id))) swapPlayers(selectedId, d.id);
+        else {
+          const target = e.target?.closest?.('[data-drop]') ?? null;
+          if (target) dropOn(selectedId, target);
+        }
         selectedId = null;
       } else {
         selectedId = selectedId === d.id ? null : d.id;
@@ -860,6 +896,10 @@ function installDragEngine() {
 
     d.ghost?.remove();
     socket.emit('grab', { playerId: null });
+
+    const swap = hitPlayer(e.clientX, e.clientY, d.id);
+    if (swap) { swapPlayers(d.id, swap.id); return; }
+
     const target = hitTest(e.clientX, e.clientY);
     if (target) dropOn(d.id, target);
     else render();                        // dropped nowhere: snap the marker back
@@ -921,6 +961,19 @@ function dropOn(playerId, target) {
   if (kind === 'pool') return send({ type: 'player:assign', id: playerId, team: null });
   if (kind === 'bench') return send({ type: 'player:assign', id: playerId, team: target.dataset.team, benched: true });
   if (kind === 'pitch') return send({ type: 'player:assign', id: playerId, team: target.dataset.team });
+}
+
+/** Two players are worth trading only if they are not already in the same place. */
+function canSwap(a, b) {
+  return !!a && !!b && a.id !== b.id && !(a.team === b.team && a.benched === b.benched);
+}
+
+async function swapPlayers(aId, bId) {
+  const a = playerById(aId);
+  const b = playerById(bId);
+  if (!canSwap(a, b)) return;
+  const res = await send({ type: 'player:swap', a: aId, b: bId });
+  if (res?.swapped) toast(`Swapped ${res.swapped[0]} and ${res.swapped[1]}.`);
 }
 
 /* ═════════════════════════════════════════════════════════ remote cursors */

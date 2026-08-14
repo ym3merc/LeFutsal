@@ -48,6 +48,8 @@ function connect(cookie) {
 }
 
 const sockets = [];
+// Every player this test creates, so the live board is left exactly as found.
+const created = [];
 try {
   console.log(`Testing ${BASE} with access code ${CODE}\n`);
 
@@ -89,7 +91,9 @@ try {
   const listener = sockets[5];
   const heard = new Promise((r) => listener.once('state', r));
   const name = `Sub-${Date.now().toString().slice(-5)}`;
-  sockets[0].emit('op', { type: 'player:add', name, position: 'ST' });
+  sockets[0].emit('op', { type: 'player:add', name, position: 'ST' }, (res) => {
+    if (res?.player) created.push(res.player.id);
+  });
   const s1 = await Promise.race([heard, new Promise((r) => setTimeout(() => r(null), 3000))]);
   ok('an edit by one person reaches the others', !!s1 && s1.players.some((p) => p.name === name));
 
@@ -104,15 +108,44 @@ try {
     sockets[2].emit('op', { type: 'player:add', name: `NoPos-${Date.now().toString().slice(-4)}` }, r));
   ok('a player without a position is refused', !!noPos?.error, noPos?.error);
 
-  // 8 — tidy up the player this test added.
-  // Reuse the snapshot from step 5 rather than provoking a fresh one: this runs
-  // against whatever board is live, and the test must not edit anything else on it.
-  const added = s1?.players.find((p) => p.name === name);
-  if (added) await new Promise((r) => sockets[0].emit('op', { type: 'player:remove', id: added.id }, r));
+  // 8 — swapping two players trades their places.
+  // Uses two throwaway players so a live board is never rearranged.
+  const send = (i, op) => new Promise((r) => sockets[i].emit('op', op, r));
+  const stamp = Date.now().toString().slice(-5);
+
+  const one = (await send(0, { type: 'player:add', name: `SwapA-${stamp}`, position: 'CM' })).player;
+  const two = (await send(0, { type: 'player:add', name: `SwapB-${stamp}`, position: 'CM' })).player;
+  created.push(one.id, two.id);
+
+  await send(0, { type: 'player:assign', id: one.id, team: 'A', benched: true });
+  await send(0, { type: 'player:assign', id: two.id, team: 'B', benched: true });
+
+  const swapped = await new Promise((r) => {
+    sockets[1].once('state', r);
+    sockets[0].emit('op', { type: 'player:swap', a: one.id, b: two.id });
+  });
+  const after = (id) => swapped.players.find((p) => p.id === id);
+  ok('swapping two players trades their sides',
+    after(one.id).team === 'B' && after(two.id).team === 'A',
+    `${after(one.id).team}/${after(two.id).team}`);
+  ok('a swap reaches the other collaborators', !!swapped);
+
+  const self = await send(0, { type: 'player:swap', a: one.id, b: one.id });
+  ok('a player cannot be swapped with themselves', !!self?.error, self?.error);
+
+  await send(0, { type: 'player:assign', id: one.id, team: 'A', benched: true });
+  await send(0, { type: 'player:assign', id: two.id, team: 'A', benched: true });
+  const samePlace = await send(0, { type: 'player:swap', a: one.id, b: two.id });
+  ok('swapping two players already in the same place is refused', !!samePlace?.error, samePlace?.error);
 } catch (err) {
   console.error('ERROR', err.message);
   results.push(false);
 } finally {
+  // Remove only what this run created, so a live board is returned untouched.
+  const live = sockets.find((s) => s.connected);
+  for (const id of created) {
+    if (live) await new Promise((r) => live.emit('op', { type: 'player:remove', id }, r));
+  }
   for (const s of sockets) s.close();
 }
 

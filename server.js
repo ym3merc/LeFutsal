@@ -305,7 +305,7 @@ const OPS = {
       throw new Error(`"${name}" is already on the list.`);
     }
     if (!POSITIONS[op.position]) throw new Error('Pick the position this player plays.');
-    state.players.push({
+    const player = {
       id: newId(),
       name,
       position: op.position,
@@ -313,7 +313,9 @@ const OPS = {
       benched: false,
       revision: 1,
       addedBy: user.name,
-    });
+    };
+    state.players.push(player);
+    return { player };
   },
 
   /** Undo for a removal: put the player back exactly as they were. */
@@ -355,6 +357,30 @@ const OPS = {
     if (!p) throw new Error('That player is gone.');
     state.players = state.players.filter((o) => o.id !== op.id);
     return { removed: p };
+  },
+
+  /**
+   * Trade two players' places. Dropping one player onto another is the quickest
+   * way to even the sides up, and because it is a straight exchange neither
+   * squad changes size, so no capacity check is needed.
+   *
+   * It also covers subbing: a bench player dropped on someone playing for the
+   * same side takes their place and sends them to the bench.
+   */
+  'player:swap'(op) {
+    const a = findPlayer(op.a);
+    const b = findPlayer(op.b);
+    if (!a || !b) throw new Error('That player is gone.');
+    if (a.id === b.id) throw new Error('Pick two different players.');
+    if (a.team === b.team && a.benched === b.benched) {
+      throw new Error(`${a.name} and ${b.name} are already in the same place.`);
+    }
+
+    [a.team, b.team] = [b.team, a.team];
+    [a.benched, b.benched] = [b.benched, a.benched];
+    a.revision += 1;
+    b.revision += 1;
+    return { swapped: [a.name, b.name] };
   },
 
   /**

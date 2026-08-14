@@ -103,6 +103,14 @@ side. Right-click (or long-press) anyone for a menu: move to the other team, ben
 back to the squad list, remove, or **change the position they play**, which moves them
 on the pitch immediately. Dragging is never the only way to do something.
 
+**Swapping two players.** Drop one player **onto another** and they trade places. Drag
+someone from Red onto someone in Black and the two change teams in one move — the
+quickest way to even the sides up, and neither squad changes size so it can never be
+blocked by a full team. The target lights up green with a **⇄** badge while you hover,
+and tapping one player then another does the same thing on a phone. It works for
+substitutions too: drop a bench player onto someone playing for the same side and they
+take their place. Dropping onto someone already in the same place does nothing.
+
 **Auto-balance** is the quickest route to even sides. It deals players out position by
 position, alternating teams, so two centre backs end up one each instead of both in the
 same defence, and the squads stay level in size.

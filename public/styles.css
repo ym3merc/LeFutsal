@@ -266,6 +266,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
   transition: left .16s cubic-bezier(.2, .8, .3, 1), top .16s cubic-bezier(.2, .8, .3, 1);
 }
 .slot:focus-visible { outline: 3px solid #fff; outline-offset: 3px; border-radius: 10px; }
+/* picked up by tapping — the next player you touch trades places with them */
+.slot.selected .shirt-box, .slot.stack .plate.selected {
+  box-shadow: 0 0 0 3px var(--accent), 0 0 12px rgba(55, 214, 122, .5);
+  border-radius: 10px;
+}
 .slot.dragging { opacity: .35; }
 .slot.vanishing, .pool-item.vanishing, .bench-item.vanishing {
   opacity: 0; transform: translate(-50%, -50%) scale(.85); transition: opacity .12s, transform .12s;
@@ -301,11 +306,33 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .slot .plate .ps { font-size: 10px; color: #5b678a; font-weight: 600; letter-spacing: .3px; }
 .pitch.drop-hot { box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .75); }
 
+/* the player you are about to trade places with */
+.swap-target { position: relative; }
+.swap-target .shirt-box, .swap-target.plate, .swap-target.pool-item, .swap-target.bench-item {
+  box-shadow: 0 0 0 3px var(--accent), 0 0 14px rgba(55, 214, 122, .55);
+  border-radius: 10px;
+}
+.swap-target::after {
+  content: '⇄';
+  position: absolute; top: -11px; left: 50%; transform: translateX(-50%);
+  background: var(--accent); color: var(--accent-ink);
+  font-size: 12px; font-weight: 900; line-height: 1;
+  padding: 3px 7px; border-radius: 999px; pointer-events: none; z-index: 5;
+}
+
 /* ── two or more players trying to stand in the same position ──────────── */
 .slot.stack { width: calc(var(--card-w) + 26px); cursor: default; }
 .stack-shirts { position: relative; display: flex; align-items: center; justify-content: center; }
-.stack-shirt { display: block; margin-left: -22px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .45)); }
+.stack-shirt {
+  display: block; margin-left: -22px; cursor: grab; touch-action: none;
+  border-radius: 50%; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .45));
+}
 .stack-shirt:first-child { margin-left: 0; }
+.stack-shirt:hover { transform: translateY(-2px); }
+.stack-shirt.selected, .stack-shirt.swap-target {
+  box-shadow: 0 0 0 3px var(--accent), 0 0 12px rgba(55, 214, 122, .5);
+}
+.stack-shirt:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 .stack-badge {
   position: absolute; top: -9px; right: -2px; display: flex; align-items: center; gap: 1px;

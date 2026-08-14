@@ -224,7 +224,38 @@ try {
   ok('editing works again once unlocked',
     !!(await send(0, { type: 'player:assign', id: one.id, team: null }))?.ok);
 
-  // 10 — history records who did what
+  // 10 — derived values: the title follows the date, the name follows the kit.
+  // Both are restored afterwards so a live board is left as found.
+  const meta0 = probe.socket.lastState?.meta ?? {};
+  const teamsBefore = probe.socket.lastState?.teams ?? {};
+
+  await send(0, { type: 'meta:set', date: '2026-08-20' });          // a Thursday
+  const thu = await awaitState(sockets[1], (st) => st.meta.date === '2026-08-20');
+  ok('the title is named after the day picked', thu?.meta.title === 'Thursday Football', thu?.meta.title);
+
+  await send(0, { type: 'meta:set', date: '2026-08-23' });          // a Sunday
+  const sun = await awaitState(sockets[1], (st) => st.meta.date === '2026-08-23');
+  ok('changing the date renames the match', sun?.meta.title === 'Sunday Football', sun?.meta.title);
+
+  await send(0, { type: 'meta:set', title: 'Typed By Hand', date: '2026-08-23' });
+  ok('a title sent by a client is ignored',
+    (probe.socket.lastState?.meta.title ?? sun?.meta.title) === 'Sunday Football');
+
+  const kitWas = teamsBefore.A?.color;
+  const other = teamsBefore.B?.color;
+  const freeColour = ['#dc2626', '#111827', '#f1f5f9', '#2563eb']
+    .find((c) => c !== kitWas && c !== other);
+  await send(0, { type: 'team:set', team: 'A', color: freeColour });
+  const kitted = await awaitState(sockets[1], (st) => st.teams.A.color === freeColour);
+  const expectedName = { '#dc2626': 'Red', '#111827': 'Black', '#f1f5f9': 'White', '#2563eb': 'Blue' }[freeColour];
+  ok('a team is named after the kit it wears', kitted?.teams.A.name === expectedName,
+    `${kitted?.teams.A.name} for ${freeColour}`);
+
+  // put the board's own settings back
+  await send(0, { type: 'team:set', team: 'A', color: kitWas });
+  await send(0, { type: 'meta:set', date: meta0.date, time: meta0.time, venue: meta0.venue ?? '' });
+
+  // 11 — history records who did what
   await asOrg({ type: 'player:position', id: one.id, position: 'ST' });
   const logged = await awaitState(sockets[1], (st) =>
     (st.history ?? []).some((h) => h.by === 'TestOrganiser' && h.text.includes('to ST'))) ?? { history: [] };

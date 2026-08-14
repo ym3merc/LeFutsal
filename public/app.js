@@ -178,7 +178,13 @@ function buildStaticUI() {
     input.focus();
   });
 
-  for (const [id, key] of [['#metaTitle', 'title'], ['#metaDate', 'date'], ['#metaTime', 'time'], ['#metaVenue', 'venue']]) {
+  // The title reads off the date, so it is displayed rather than typed.
+  const title = $('#metaTitle');
+  title.readOnly = true;
+  title.tabIndex = -1;
+  title.title = 'Named after the day you pick in the date box';
+
+  for (const [id, key] of [['#metaDate', 'date'], ['#metaTime', 'time'], ['#metaVenue', 'venue']]) {
     $(id).addEventListener('change', (e) => send({ type: 'meta:set', [key]: e.target.value }));
   }
 
@@ -551,9 +557,10 @@ function buildTeamCard(id) {
   });
 
   const name = el('input', 'team-name');
-  name.maxLength = 24;
-  name.setAttribute('aria-label', 'Team name');
-  name.addEventListener('change', () => send({ type: 'team:set', team: id, name: name.value }));
+  name.readOnly = true;
+  name.tabIndex = -1;
+  name.setAttribute('aria-label', 'Team name, taken from the kit colour');
+  name.title = 'Named after the kit — change the colour to rename';
 
   const count = el('span', 'team-count');
   const formation = el('select', 'formation-sel');

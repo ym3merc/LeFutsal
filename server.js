@@ -80,17 +80,18 @@ const CODE_VERSION = crypto.createHash('sha256').update(ACCESS_CODE).digest('hex
 /* ------------------------------------------------------------------- state */
 
 function defaultState() {
+  const date = nextSaturday();
   return {
     rev: 0,
     meta: {
-      title: 'Weekly Football',
-      date: nextSaturday(),
+      title: titleForDate(date),
+      date,
       time: '07:00',
       venue: '',
     },
     teams: {
-      A: { id: 'A', name: 'Red', color: TEAM_COLORS[0].hex, formation: DEFAULT_FORMATION },
-      B: { id: 'B', name: 'Blue', color: TEAM_COLORS[3].hex, formation: DEFAULT_FORMATION },
+      A: { id: 'A', name: colorName(TEAM_COLORS[0].hex), color: TEAM_COLORS[0].hex, formation: DEFAULT_FORMATION },
+      B: { id: 'B', name: colorName(TEAM_COLORS[3].hex), color: TEAM_COLORS[3].hex, formation: DEFAULT_FORMATION },
     },
     players: [],
     locked: false,
@@ -107,6 +108,22 @@ function nextSaturday() {
   const d = new Date();
   d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
   return d.toISOString().slice(0, 10);
+}
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * The match title follows the date — pick Thursday and it reads "Thursday
+ * Football". Derived rather than typed so it cannot drift from the date, and so
+ * every collaborator sees the same thing.
+ *
+ * Parsed as UTC on purpose: the date is a plain calendar day, and reading it in
+ * the server's local zone would name the wrong weekday either side of midnight.
+ */
+function titleForDate(iso) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return 'Weekly Football';
+  return `${WEEKDAYS[d.getUTCDay()]} Football`;
 }
 
 const store = createStore({
@@ -155,7 +172,11 @@ function hydrate(raw) {
       // Boards saved before the palette existed may hold a shade that is no
       // longer offered; snap those to the nearest palette entry.
       if (!isTeamColor(merged.teams[t].color)) merged.teams[t].color = base.teams[t].color;
+      // The name follows the kit, so a board saved with a hand-typed name is
+      // brought back in step rather than left disagreeing with its colour.
+      merged.teams[t].name = colorName(merged.teams[t].color);
     }
+    merged.meta.title = titleForDate(merged.meta.date);
     return merged;
   } catch {
     return defaultState();
@@ -540,21 +561,21 @@ const OPS = {
     const t = state.teams[op.team];
     if (!t) throw new Error('Unknown team.');
     const logs = [];
-    if (typeof op.name === 'string') {
-      const name = op.name.trim().slice(0, 24);
-      if (name.length < 1) throw new Error('Team name cannot be empty.');
-      const was = t.name;
-      t.name = name;
-      if (was !== name) logs.push(`renamed ${was} to ${name}`);
-    }
     if (typeof op.color === 'string') {
       if (!isTeamColor(op.color)) throw new Error('That is not one of the team colours.');
+      const wanted = op.color.toLowerCase();
       const other = op.team === 'A' ? state.teams.B : state.teams.A;
-      if (other.color.toLowerCase() === op.color.toLowerCase()) {
+      if (other.color.toLowerCase() === wanted) {
         throw new Error(`${other.name} is already wearing that — the two sides need different colours.`);
       }
-      t.color = op.color.toLowerCase();
-      logs.push(`put ${t.name} in ${colorName(op.color).toLowerCase()}`);
+      // Re-picking the colour a team already wears is not a change worth recording.
+      if (t.color.toLowerCase() !== wanted) {
+        // A team is named after the kit it wears, so picking red renames it Red.
+        const was = t.name;
+        t.color = wanted;
+        t.name = colorName(wanted);
+        logs.push(`switched ${was} to ${t.name.toLowerCase()}`);
+      }
     }
     if (typeof op.formation === 'string') {
       if (!FORMATIONS[op.formation]) throw new Error('Unknown formation.');
@@ -588,13 +609,19 @@ const OPS = {
 
   'meta:set'(op) {
     const changed = [];
-    for (const key of ['title', 'date', 'time', 'venue']) {
+    // `title` is deliberately absent: it is derived from the date below.
+    for (const key of ['date', 'time', 'venue']) {
       if (typeof op[key] === 'string' && state.meta[key] !== op[key].slice(0, 80)) {
         state.meta[key] = op[key].slice(0, 80);
         changed.push(key);
       }
     }
-    return changed.length ? { log: `changed the ${changed.join(' and ')}` } : {};
+    if (!changed.length) return {};
+
+    const title = titleForDate(state.meta.date);
+    const renamed = title !== state.meta.title;
+    state.meta.title = title;
+    return { log: `changed the ${changed.join(' and ')}${renamed ? ` — now ${title}` : ''}` };
   },
 
   /**

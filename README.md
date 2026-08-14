@@ -29,6 +29,10 @@ the `ACCESS_CODE` / `SESSION_SECRET` environment variables when deploying.
 
 ## What it does
 
+**The title follows the date.** Pick a Thursday in the date box and the match is called
+*Thursday Football*. It is derived rather than typed, so it cannot drift from the date
+and everyone sees the same thing; a title sent by a client is ignored.
+
 **Live collaboration.** Every change — adding a player, dragging someone into a
 position, renaming a team, switching formation — reaches everyone else instantly over
 a websocket. You see other people's cursors on the pitch, coloured avatars for who's
@@ -152,8 +156,10 @@ six seconds — no confirmation dialog to click through, and reachable in one st
 the pitch via the right-click menu. Undo restores the player to the exact team and spot
 they came from.
 
-**Kits.** Click the colour square beside a team's name to pick **red, black, white or
-blue**. Every shirt on that pitch changes, and so do the shirts in the exported image.
+**Kits, and the team's name.** Click the colour square beside a team's name to pick
+**red, black, white or blue**. Every shirt on that pitch changes, and so do the shirts in
+the exported image. **The team is named after its kit** — pick red and it becomes Red —
+so the name is shown rather than typed and can never disagree with the colour.
 The initials on a shirt flip between dark and light so they stay readable — a white kit
 gets dark initials and a firmer outline. The two teams can't wear the same colour; the
 one already in use is greyed out in the picker.

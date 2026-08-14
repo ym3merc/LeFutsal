@@ -49,7 +49,7 @@ run.
 Render deploys from GitHub. Create an empty repo, then from the project folder:
 
 ```bash
-git remote add origin https://github.com/YOUR-USERNAME/weekly-football-lineup.git && git branch -M main && git push -u origin main
+git remote add origin https://github.com/ym3merc/LeFutsal.git && git branch -M main && git push -u origin main
 ```
 
 ## 3. Create the web service

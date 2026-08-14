@@ -11,7 +11,7 @@
 
 services:
   - type: web
-    name: weekly-football-lineup
+    name: lefutsal
     runtime: node
     plan: free
     region: singapore          # closest to India; also: oregon, frankfurt, ohio, virginia

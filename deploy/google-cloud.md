@@ -62,7 +62,7 @@ sudo apt-get update && sudo apt-get install -y caddy
 
 ```bash
 sudo useradd --system --create-home --home-dir /opt/weekly-lineup --shell /usr/sbin/nologin lineup
-sudo git clone https://github.com/YOUR-USERNAME/weekly-football-lineup.git /opt/weekly-lineup
+sudo git clone https://github.com/ym3merc/LeFutsal.git /opt/weekly-lineup
 cd /opt/weekly-lineup && sudo npm install --omit=dev
 sudo mkdir -p /opt/weekly-lineup/data && sudo chown -R lineup:lineup /opt/weekly-lineup
 ```

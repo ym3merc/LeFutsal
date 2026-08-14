@@ -667,6 +667,29 @@ function updateTeamCard(node, t, a) {
 }
 
 /**
+ * What to print under a player's name.
+ *
+ * A formation does not always contain the position someone plays — a 2-3-2 has
+ * wide forwards and no central striker — so a striker fills the left forward
+ * slot. Printing only their own position made the card read "ST" while the
+ * player clearly stood in the left forward spot, which looked like a bug. The
+ * slot they are filling comes first, with their own position beside it whenever
+ * the two differ.
+ */
+function positionLabel(player, spot) {
+  if (player.position === spot.pos) return esc(spot.pos);
+  // Bracketed rather than a bare superscript, so it still reads correctly if the
+  // styling is lost or the text is copied out.
+  return `${esc(spot.pos)}<span class="ps-own">(${esc(player.position)})</span>`;
+}
+
+function positionAria(player, spot) {
+  return player.position === spot.pos
+    ? labelOf(spot.pos)
+    : `${labelOf(player.position)}, covering ${labelOf(spot.pos)}`;
+}
+
+/**
  * One point on the pitch. Usually a single player; when two or more play the
  * same position they are drawn overlapping, because they are literally trying
  * to stand in the same place.
@@ -687,9 +710,11 @@ function spotNode(t, spot, a) {
     node.innerHTML =
       `<div class="shirt-box">${shirtSVG(t.team.color, initials(p.name))}` +
       `<button class="x" title="Send ${esc(p.name)} back to the squad" aria-label="Send ${esc(p.name)} back to the squad">✕</button></div>` +
-      `<div class="plate"><div class="nm">${esc(p.name)}</div><div class="ps">${esc(p.position)}</div></div>`;
-    node.setAttribute('aria-label', `${p.name}, ${labelOf(p.position)}, ${t.team.name}. Press Enter for options.`);
-    node.title = `${p.name}\n${labelOf(p.position)} · ${t.team.name}`;
+      `<div class="plate"><div class="nm">${esc(p.name)}</div>` +
+      `<div class="ps">${positionLabel(p, spot)}</div></div>`;
+    node.setAttribute('aria-label', `${p.name}, ${positionAria(p, spot)}, ${t.team.name}. Press Enter for options.`);
+    node.title = `${p.name}\n${positionAria(p, spot)}\n${t.team.name}`;
+    if (p.position !== spot.pos) node.classList.add('covering');
     node.querySelector('.x').addEventListener('click', (e) => {
       e.stopPropagation();
       send({ type: 'player:assign', id: p.id, team: null });
@@ -713,7 +738,8 @@ function spotNode(t, spot, a) {
 
   const plates = spot.players.map((p) => `
     <div class="plate${selectedId === p.id ? ' selected' : ''}" data-player="${p.id}" tabindex="0"
-         aria-label="${esc(p.name)}, ${esc(label)}, ${esc(t.team.name)}, position clash. Press Enter for options.">
+         title="${esc(p.name)} — ${esc(positionAria(p, spot))}"
+         aria-label="${esc(p.name)}, ${esc(positionAria(p, spot))}, ${esc(t.team.name)}, position clash. Press Enter for options.">
       <div class="nm">${esc(p.name)}</div>
     </div>`).join('');
 
@@ -1074,7 +1100,10 @@ function dropOn(playerId, target) {
 
 /** Two players are worth trading only if they are not already in the same place. */
 function canSwap(a, b) {
-  return !!a && !!b && a.id !== b.id && !(a.team === b.team && a.benched === b.benched);
+  if (!a || !b || a.id === b.id) return false;
+  // Trading positions counts, so two players on the same side with different
+  // roles can swap even though neither changes team.
+  return a.team !== b.team || a.benched !== b.benched || a.position !== b.position;
 }
 
 async function swapPlayers(aId, bId) {
@@ -1082,7 +1111,12 @@ async function swapPlayers(aId, bId) {
   const b = playerById(bId);
   if (!canSwap(a, b)) return;
   const res = await send({ type: 'player:swap', a: aId, b: bId });
-  if (res?.swapped) toast(`Swapped ${res.swapped[0]} and ${res.swapped[1]}.`);
+  if (res?.swapped) {
+    const sameSide = a.team === b.team;
+    toast(sameSide
+      ? `${res.swapped[0]} and ${res.swapped[1]} switched positions.`
+      : `Swapped ${res.swapped[0]} and ${res.swapped[1]} — positions went with them.`);
+  }
 }
 
 /* ═════════════════════════════════════════════════════════ remote cursors */
@@ -1127,15 +1161,19 @@ function prettyTime(t) {
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
 }
 
-/** Players in football order — keeper first, then out from the back. */
+/**
+ * The lineup in football order — keeper first, then out from the back — listed
+ * by the slot each player is filling rather than the position they nominally
+ * play, so the shared team sheet matches the pitch.
+ */
 function inFormationOrder(t) {
-  const left = [...t.playing];
-  const ordered = [];
-  for (const anchor of t.formation.anchors) {
-    const i = left.findIndex((p) => p.position === anchor.pos);
-    if (i >= 0) ordered.push(left.splice(i, 1)[0]);
+  const rows = [];
+  for (const spot of t.spots) {
+    for (const p of spot.players) {
+      rows.push({ slot: spot.pos, name: p.name, own: p.position });
+    }
   }
-  return [...ordered, ...left];       // anyone doubled up trails the main eleven
+  return rows;
 }
 
 function buildShareText() {
@@ -1150,7 +1188,11 @@ function buildShareText() {
   for (const id of ['A', 'B']) {
     const t = a.teams[id];
     L.push(`*${t.team.name}* — ${t.formation.name} (${t.squad.length})`);
-    for (const p of inFormationOrder(t)) L.push(`${p.position.padEnd(3)} – ${p.name}`);
+    for (const row of inFormationOrder(t)) {
+      // Note when someone is covering a slot that is not their own position.
+      const covering = row.own !== row.slot ? ` (${row.own})` : '';
+      L.push(`${row.slot.padEnd(3)} – ${row.name}${covering}`);
+    }
     if (t.bench.length) L.push(`Bench: ${t.bench.map((p) => p.name).join(', ')}`);
     L.push('');
   }

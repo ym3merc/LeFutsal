@@ -119,13 +119,29 @@ side. Right-click (or long-press) anyone for a menu: move to the other team, ben
 back to the squad list, remove, or **change the position they play**, which moves them
 on the pitch immediately. Dragging is never the only way to do something.
 
-**Swapping two players.** Drop one player **onto another** and they trade places. Drag
-someone from Red onto someone in Black and the two change teams in one move — the
-quickest way to even the sides up, and neither squad changes size so it can never be
-blocked by a full team. The target lights up green with a **⇄** badge while you hover,
-and tapping one player then another does the same thing on a phone. It works for
-substitutions too: drop a bench player onto someone playing for the same side and they
-take their place. Dropping onto someone already in the same place does nothing.
+**Swapping two players.** Drop one player **onto another** and they trade places
+outright — **side, bench status and the position each plays all travel with them**.
+
+- Across teams: drag someone from Red onto someone in Black and the two exchange
+  everything, as if they had switched shirts.
+- Within a team: drag one player onto another and they **switch positions** — the
+  striker becomes the midfielder and vice versa.
+
+The target lights up green with a **⇄** badge while you hover, and tapping one player
+then another does the same on a phone. It also covers substitutions: drop a bench player
+onto someone playing for the same side. Two players identical in side, bench status and
+position have nothing to trade, so nothing happens.
+
+Because a swap carries positions with it, it is **not** the tool for fixing a
+same-position clash — trading a spare centre back for the other side's midfielder would
+just move the problem. Use **Move to ‹team›** in the right-click menu for that: it
+changes the side and leaves the position alone.
+
+**Covering a slot.** A formation does not always contain the position someone plays — a
+2-3-2 has wide forwards and no central striker — so a striker fills the left forward
+slot. The card names the slot they are filling with their own position beside it,
+`LF (ST)`, and the tooltip reads *"Striker, covering Left Forward"*. The shared team
+sheet does the same: `LF  – Nathan (ST)`.
 
 **Auto-balance** is the quickest route to even sides. It deals players out position by
 position, alternating teams, so two centre backs end up one each instead of both in the

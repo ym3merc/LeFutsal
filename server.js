@@ -481,15 +481,25 @@ const OPS = {
     const b = findPlayer(op.b);
     if (!a || !b) throw new Error('That player is gone.');
     if (a.id === b.id) throw new Error('Pick two different players.');
-    if (a.team === b.team && a.benched === b.benched) {
+    if (a.team === b.team && a.benched === b.benched && a.position === b.position) {
       throw new Error(`${a.name} and ${b.name} are already in the same place.`);
     }
 
+    // A swap trades everything about where the two stand: side, bench status and
+    // the position each is playing. Two players on one team switching roles is a
+    // swap just as much as two players trading sides, and both read as "you two
+    // switch" on a pitch.
     [a.team, b.team] = [b.team, a.team];
     [a.benched, b.benched] = [b.benched, a.benched];
+    [a.position, b.position] = [b.position, a.position];
     a.revision += 1;
     b.revision += 1;
-    return { swapped: [a.name, b.name], log: `swapped ${a.name} and ${b.name}` };
+
+    const where = (p) => (p.team ? `${state.teams[p.team].name} ${p.position}` : `squad ${p.position}`);
+    return {
+      swapped: [a.name, b.name],
+      log: `swapped ${a.name} and ${b.name} — ${a.name} now ${where(a)}, ${b.name} now ${where(b)}`,
+    };
   },
 
   /**

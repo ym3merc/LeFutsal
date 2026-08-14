@@ -163,13 +163,29 @@ try {
     after(one.id)?.team === 'B' && after(two.id)?.team === 'A',
     `${after(one.id)?.team}/${after(two.id)?.team}`);
 
+  // The positions travel with the players, so a swap exchanges places outright.
+  ok('a swap trades the positions as well as the sides',
+    after(one.id)?.position === 'CM' && after(two.id)?.position === 'CM',
+    `${after(one.id)?.position}/${after(two.id)?.position}`);
+
+  await send(0, { type: 'player:position', id: one.id, position: 'ST' });
+  await send(0, { type: 'player:assign', id: one.id, team: 'A', benched: true });
+  await send(0, { type: 'player:assign', id: two.id, team: 'A', benched: true });
+  await send(0, { type: 'player:swap', a: one.id, b: two.id });
+  const traded = await awaitState(sockets[1], (st) =>
+    st.players.find((p) => p.id === one.id)?.position === 'CM'
+    && st.players.find((p) => p.id === two.id)?.position === 'ST');
+  ok('two players on the same side can switch positions', !!traded,
+    traded ? 'CM/ST' : 'positions did not trade');
+
   const self = await send(0, { type: 'player:swap', a: one.id, b: one.id });
   ok('a player cannot be swapped with themselves', !!self?.error, self?.error);
 
+  await send(0, { type: 'player:position', id: two.id, position: 'CM' });
   await send(0, { type: 'player:assign', id: one.id, team: 'A', benched: true });
   await send(0, { type: 'player:assign', id: two.id, team: 'A', benched: true });
   const samePlace = await send(0, { type: 'player:swap', a: one.id, b: two.id });
-  ok('swapping two players already in the same place is refused', !!samePlace?.error, samePlace?.error);
+  ok('two players identical in side, bench and position cannot swap', !!samePlace?.error, samePlace?.error);
 
   // 9 — organiser rights and locking.
   // The board is full from step 3, so free a slot before signing the organiser

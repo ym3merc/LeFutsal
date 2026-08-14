@@ -299,29 +299,40 @@ const BUILD = (() => {
   return hash.digest('hex').slice(0, 8);
 })();
 
-const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
-  .replace('src="app.js"', `src="app.js?v=${BUILD}"`)
-  .replace('href="styles.css"', `href="styles.css?v=${BUILD}"`)
-  .replace('</head>', `<meta name="build" content="${BUILD}"></head>`);
+const stamp = (name, body) => {
+  if (name === 'index.html') {
+    return body
+      .replace('src="app.js"', `src="app.js?v=${BUILD}"`)
+      .replace('href="styles.css"', `href="styles.css?v=${BUILD}"`)
+      .replace('</head>', `<meta name="build" content="${BUILD}"></head>`);
+  }
+  // app.js reaches the rest of the graph by relative path; stamp those too.
+  return body.replace(/from '\.\/([a-z]+)\.js'/g, `from './$1.js?v=${BUILD}'`);
+};
+
+// Read once in production; re-read per request otherwise, so editing a file
+// during development does not need a restart to be visible.
+const LIVE_EDIT = process.env.NODE_ENV !== 'production';
+const cache = new Map();
+function frontEndFile(name) {
+  if (!LIVE_EDIT && cache.has(name)) return cache.get(name);
+  const body = stamp(name, fs.readFileSync(path.join(__dirname, 'public', name), 'utf8'));
+  cache.set(name, body);
+  return body;
+}
 
 // The page itself is never cached, so every visit picks up the current build id
 // and therefore the current scripts.
 for (const route of ['/', '/index.html']) {
   app.get(route, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.type('html').send(INDEX_HTML);
+    res.type('html').send(frontEndFile('index.html'));
   });
 }
 
-// app.js pulls in the rest of the module graph by relative path, so those
-// specifiers are stamped with the same id. Without this, a fresh app.js could
-// still be paired with a stale formations.js — the exact mix that breaks it.
-const APP_JS = fs.readFileSync(path.join(__dirname, 'public', 'app.js'), 'utf8')
-  .replace(/from '\.\/([a-z]+)\.js'/g, `from './$1.js?v=${BUILD}'`);
-
 app.get('/app.js', (_req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
-  res.type('js').send(APP_JS);
+  res.type('js').send(frontEndFile('app.js'));
 });
 
 app.get('/api/build', (_req, res) => res.json({ build: BUILD }));

@@ -1228,30 +1228,39 @@ function openShare() {
 }
 
 /* ═══════════════════════════════════════════════════════════ PNG for chat */
+/**
+ * The shared image is read on a phone, where it is scaled to the screen width —
+ * so what matters is how big a name is *relative to the picture*, not how many
+ * pixels it has. Everything below is sized in logical units and the canvas is
+ * then rendered at SCALE for sharpness when someone zooms in.
+ */
+const PNG_SCALE = 2;
+
 function downloadPng() {
   const a = analyse();
-  const W = 1180;
-  const H = 900;
+  const W = 1220;
+  const H = 940;
   const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
+  c.width = W * PNG_SCALE;
+  c.height = H * PNG_SCALE;
   const g = c.getContext('2d');
+  g.scale(PNG_SCALE, PNG_SCALE);          // draw in logical units from here on
 
   g.fillStyle = '#0b1220';
   g.fillRect(0, 0, W, H);
   g.fillStyle = '#e8eefc';
-  g.font = '700 28px "Segoe UI", system-ui, sans-serif';
-  g.fillText(state.meta.title || 'Weekly Football', 30, 44);
+  g.font = '700 36px "Segoe UI", system-ui, sans-serif';
+  g.fillText(state.meta.title || 'Weekly Football', 32, 52);
   g.fillStyle = '#93a2c4';
-  g.font = '400 16px "Segoe UI", system-ui, sans-serif';
-  g.fillText([prettyDate(state.meta.date), prettyTime(state.meta.time), state.meta.venue].filter(Boolean).join('  ·  '), 30, 70);
+  g.font = '400 20px "Segoe UI", system-ui, sans-serif';
+  g.fillText([prettyDate(state.meta.date), prettyTime(state.meta.time), state.meta.venue].filter(Boolean).join('  ·  '), 32, 82);
 
-  const pad = 30;
-  const gap = 20;
+  const pad = 26;
+  const gap = 16;
   const pw = (W - pad * 2 - gap) / 2;
-  const ph = H - 110 - pad;
-  drawTeam(g, a.teams.A, pad, 100, pw, ph);
-  drawTeam(g, a.teams.B, pad + pw + gap, 100, pw, ph);
+  const ph = H - 118 - pad;
+  drawTeam(g, a.teams.A, pad, 108, pw, ph);
+  drawTeam(g, a.teams.B, pad + pw + gap, 108, pw, ph);
 
   c.toBlob((blob) => {
     const url = URL.createObjectURL(blob);
@@ -1265,26 +1274,40 @@ function downloadPng() {
 }
 
 function drawTeam(g, t, x, y, w, h) {
-  const headH = 38;
+  const headH = 48;
   g.fillStyle = '#162034';
   roundRect(g, x, y, w, h, 12);
   g.fill();
 
   g.fillStyle = t.team.color;
-  roundRect(g, x + 12, y + 13, 12, 12, 3);
+  roundRect(g, x + 14, y + 15, 16, 16, 4);
   g.fill();
+  g.strokeStyle = outlineOn(t.team.color);
+  g.lineWidth = 1;
+  g.stroke();
   g.fillStyle = '#e8eefc';
-  g.font = '700 17px "Segoe UI", system-ui, sans-serif';
-  g.fillText(t.team.name, x + 32, y + 25);
+  g.font = '700 23px "Segoe UI", system-ui, sans-serif';
+  g.fillText(t.team.name, x + 40, y + 31);
   g.fillStyle = '#93a2c4';
-  g.font = '600 14px "Segoe UI", system-ui, sans-serif';
-  g.fillText(`${t.formation.name} · ${t.squad.length} players`, x + 32 + g.measureText(t.team.name).width + 40, y + 25);
+  g.font = '600 17px "Segoe UI", system-ui, sans-serif';
+  g.fillText(`${t.formation.name} · ${t.squad.length} players`, x + 40 + g.measureText(t.team.name).width + 34, y + 31);
 
   const px = x + 10;
   const py = y + headH;
   const pw = w - 20;
-  const benchH = t.bench.length ? 44 : 16;
+  const benchH = t.bench.length ? 50 : 16;
   const phh = h - headH - benchH - 10;
+
+  // How close together this formation packs players decides how wide a name
+  // plate can be before two of them touch.
+  let closest = 100;
+  for (const a of t.spots) {
+    for (const b of t.spots) {
+      if (a === b || Math.abs(a.y - b.y) > 12) continue;
+      closest = Math.min(closest, Math.abs(a.x - b.x));
+    }
+  }
+  const plateMax = Math.max(96, Math.min(190, (closest / 100) * pw - 8));
 
   const stripes = 9;
   for (let i = 0; i < stripes; i++) {
@@ -1306,70 +1329,84 @@ function drawTeam(g, t, x, y, w, h) {
 
   for (const spot of t.spots) {
     const cx = px + (spot.x / 100) * pw;
-    const cy = py + (spot.y / 100) * phh;
+    // Names and positions hang below each marker, so the rows are squeezed into
+    // slightly less than the full height. Without this the keeper — who stands
+    // on the goal line — would have their labels printed off the grass.
+    const cy = py + 8 + (spot.y / 100) * (phh - 86);
     const clash = spot.players.length > 1;
 
     // Overlapping discs, so a clash reads the same way in the image as on screen.
     // Wide enough apart that both sets of initials stay legible.
     spot.players.forEach((p, i) => {
-      const ox = cx + (i - (spot.players.length - 1) / 2) * 24;
+      const ox = cx + (i - (spot.players.length - 1) / 2) * 32;
       g.beginPath();
-      g.arc(ox, cy - 6, 17, 0, Math.PI * 2);
+      g.arc(ox, cy - 10, 24, 0, Math.PI * 2);
       g.fillStyle = t.team.color;
       g.fill();
       g.strokeStyle = clash ? '#ffc247' : outlineOn(t.team.color);
-      g.lineWidth = clash ? 2.5 : 1.5;
+      g.lineWidth = clash ? 3 : 2;
       g.stroke();
       g.fillStyle = textOn(t.team.color);
-      g.font = '800 12px "Segoe UI", system-ui, sans-serif';
+      g.font = '800 17px "Segoe UI", system-ui, sans-serif';
       g.textAlign = 'center';
-      g.fillText(initials(p.name), ox, cy - 2);
+      g.fillText(initials(p.name), ox, cy - 4);
     });
 
     if (clash) {
       // A warning triangle sitting above the cluster, drawn rather than typed so
       // it renders the same everywhere.
-      const tx = cx + (spot.players.length * 24) / 2 + 2;
-      const ty = cy - 26;
+      const tx = cx + (spot.players.length * 32) / 2 + 4;
+      const ty = cy - 34;
       g.beginPath();
-      g.moveTo(tx, ty - 7);
-      g.lineTo(tx + 8, ty + 7);
-      g.lineTo(tx - 8, ty + 7);
+      g.moveTo(tx, ty - 10);
+      g.lineTo(tx + 11, ty + 9);
+      g.lineTo(tx - 11, ty + 9);
       g.closePath();
       g.fillStyle = '#ffc247';
       g.fill();
       g.strokeStyle = '#7a5200';
-      g.lineWidth = 1.2;
+      g.lineWidth = 1.5;
       g.stroke();
       g.fillStyle = '#4a3200';
-      g.font = '800 9px "Segoe UI", system-ui, sans-serif';
+      g.font = '800 13px "Segoe UI", system-ui, sans-serif';
       g.textAlign = 'center';
-      g.fillText('!', tx, ty + 5);
+      g.fillText('!', tx, ty + 7);
     }
 
-    let ny = cy + 14;
+    // The name is the thing people actually read off a shared image, so it gets
+    // the largest type on the pitch.
+    let ny = cy + 20;
     for (const p of spot.players) {
-      g.font = '700 12px "Segoe UI", system-ui, sans-serif';
-      const tw = Math.min(g.measureText(p.name).width + 12, 100);
+      g.font = '700 20px "Segoe UI", system-ui, sans-serif';
+      const tw = Math.min(g.measureText(p.name).width + 18, plateMax);
       g.fillStyle = clash ? '#fff4d6' : '#fff';
-      roundRect(g, cx - tw / 2, ny, tw, 17, 4);
+      roundRect(g, cx - tw / 2, ny, tw, 28, 6);
       g.fill();
-      if (clash) { g.strokeStyle = '#ffc247'; g.lineWidth = 1.5; g.stroke(); }
+      if (clash) { g.strokeStyle = '#ffc247'; g.lineWidth = 2; g.stroke(); }
       g.fillStyle = '#0d1526';
       g.textAlign = 'center';
-      g.fillText(clip(g, p.name, tw - 8), cx, ny + 12);
-      ny += 19;
+      g.fillText(clip(g, p.name, tw - 12), cx, ny + 20);
+      ny += 31;
     }
-    g.font = '600 10px "Segoe UI", system-ui, sans-serif';
-    g.fillStyle = clash ? '#ffc247' : '#dbe6ff';
-    g.fillText(clash ? `${spot.pos} · clash` : spot.pos, cx, ny + 9);
+    g.font = '700 15px "Segoe UI", system-ui, sans-serif';
+    g.fillStyle = clash ? '#ffc247' : '#e8f0ff';
+    const posText = clash ? `${spot.pos} · clash` : spot.pos;
+    // A dark pill behind the position keeps it readable over the grass.
+    const pwid = g.measureText(posText).width + 12;
+    g.fillStyle = 'rgba(6, 22, 12, .55)';
+    roundRect(g, cx - pwid / 2, ny + 1, pwid, 20, 5);
+    g.fill();
+    g.fillStyle = clash ? '#ffc247' : '#e8f0ff';
+    g.textAlign = 'center';
+    g.fillText(posText, cx, ny + 16);
     g.textAlign = 'left';
   }
 
   if (t.bench.length) {
     g.fillStyle = '#93a2c4';
-    g.font = '600 12px "Segoe UI", system-ui, sans-serif';
-    g.fillText(`Bench: ${t.bench.map((p) => p.name).join(', ')}`, x + 14, y + h - 16);
+    g.font = '600 16px "Segoe UI", system-ui, sans-serif';
+    g.textAlign = 'left';
+    g.fillText(clip(g, `Bench: ${t.bench.map((p) => p.name).join(', ')}`, w - 28), x + 14, y + h - 18);
   }
 }
 

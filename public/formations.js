@@ -222,6 +222,22 @@ export function layoutTeam(formation, players) {
   };
 }
 
+/**
+ * Where a spot sits on a pitch shared by both sides, as a percentage of it.
+ *
+ * A formation is written from its own team's point of view: y=90 is their own
+ * goal, y=20 is the opposition's. The side defending the top of the picture
+ * attacks downward, so its coordinates are flipped — and with them its left and
+ * right, which is why x is mirrored as well.
+ *
+ * Used by the board and by the exported image, so the two always agree.
+ */
+export function combinedPoint(spot, onTop) {
+  return onTop
+    ? { x: 100 - spot.x, y: (100 - spot.y) / 2 }
+    : { x: spot.x, y: 50 + spot.y / 2 };
+}
+
 /** Slots the formation asks for that nobody on this side is covering. */
 export function missingPositions(formation, players) {
   return layoutTeam(formation, players).empty.map((s) => ({ pos: s.pos, family: s.family, count: 1 }));

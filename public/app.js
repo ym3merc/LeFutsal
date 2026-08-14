@@ -1,6 +1,6 @@
 import {
   FORMATIONS, POSITIONS, POSITION_CODES, GROUPS, GROUP_LABEL,
-  formationOf, groupOf, labelOf, anchorCounts, layoutTeam, familyOf, FAMILY_LABEL,
+  formationOf, groupOf, labelOf, anchorCounts, layoutTeam, combinedPoint, familyOf, FAMILY_LABEL,
 } from './formations.js';
 import { TEAM_COLORS, textOn, outlineOn, isLight, colorName } from './teams.js';
 import { createMusingDeck } from './facts.js';
@@ -208,11 +208,6 @@ function buildStaticUI() {
     if (action === 'logout') { await fetch('/api/logout', { method: 'POST' }); location.reload(); }
   });
 
-  $$('.vs-btn').forEach((b) => b.addEventListener('click', () => {
-    $$('.vs-btn').forEach((o) => o.classList.toggle('is-active', o === b));
-    $('#pitches').dataset.view = b.dataset.view;
-  }));
-
   $('#btnShare').addEventListener('click', openShare);
   $('#btnCloseShare').addEventListener('click', () => $('#shareDialog').close());
   $('#btnCopy').addEventListener('click', async () => {
@@ -311,12 +306,13 @@ function analyse() {
     for (const c of conflicts) for (const p of c.players) out.conflictIds.add(p.id);
 
     const missing = empty.map((s) => ({ pos: s.pos, family: s.family }));
+    const emptySlots = empty;
 
     const groupCount = Object.fromEntries(GROUPS.map((g) => [g, 0]));
     for (const p of playing) groupCount[groupOf(p.position)] += 1;
 
     out.teams[id] = {
-      id, team, formation, squad, playing, bench, spots, conflicts, missing, groupCount,
+      id, team, formation, squad, playing, bench, spots, emptySlots, conflicts, missing, groupCount,
       free: formation.size - playing.length,
       balanced: conflicts.length === 0 && missing.length === 0 && playing.length === formation.size,
     };
@@ -434,7 +430,6 @@ function analyse() {
 }
 
 /* ════════════════════════════════════════════════════════════════ render */
-const teamNodes = {};
 let lastAnalysis = null;
 
 /**
@@ -530,145 +525,250 @@ function poolItem(p) {
   return node;
 }
 
-function renderPitches(a) {
-  const wrap = $('#pitches');
-  for (const id of ['A', 'B']) {
-    if (!teamNodes[id]) {
-      teamNodes[id] = buildTeamCard(id);
-      wrap.appendChild(teamNodes[id].root);
+/* ══════════════════════════════════════════════════════ the shared pitch */
+// Both sides live on one pitch facing each other, the way a team sheet is read.
+// Markers are absolutely positioned, and a name plate hangs below each shirt —
+// so the rows are inset from the ends of the grass in pixels rather than
+// percentages, because the marker is a fixed height while the pitch is not.
+const ROW_INSET_TOP = 26;
+const ROW_INSET_BOTTOM = 62;
+const COL_INSET = 40;
+// Every row needs at least this much height or the name plates collide with the
+// shirts below them. Sixteen players share one pitch, so the pitch is given a
+// minimum height from its own contents rather than being left to an aspect
+// ratio that would squeeze them together.
+const ROW_MIN_HEIGHT = 78;
+
+let matchNode = null;
+let lastLayout = null;
+
+/** Every occupied point on the shared pitch, as percentages. */
+function allPoints(a) {
+  const points = [];
+  for (const [id, onTop] of [['A', true], ['B', false]]) {
+    for (const s of [...a.teams[id].spots, ...a.teams[id].emptySlots]) {
+      points.push(combinedPoint(s, onTop));
     }
-    updateTeamCard(teamNodes[id], a.teams[id], a);
   }
+  return points;
 }
 
-function buildTeamCard(id) {
-  const root = el('section', 'team-card');
-  root.dataset.team = id;
+/**
+ * The closest two markers come, horizontally within a row and vertically
+ * between rows. Rows are not evenly spaced — a keeper sits much nearer their
+ * defence than the defence sits to midfield — so the tightest pair is what the
+ * pitch has to be sized for, not the average.
+ */
+function tightestGaps(a) {
+  const points = allPoints(a);
+  let across = 100;
+  let down = 100;
+  for (const p of points) {
+    for (const q of points) {
+      if (p === q) continue;
+      if (Math.abs(p.y - q.y) <= 4) across = Math.min(across, Math.abs(p.x - q.x));
+      if (Math.abs(p.x - q.x) <= 6) down = Math.min(down, Math.abs(p.y - q.y));
+      else if (Math.abs(p.y - q.y) > 0.5) down = Math.min(down, Math.abs(p.y - q.y) * 1.6);
+    }
+  }
+  return { across: across === 100 ? 30 : across, down: down === 100 ? 12 : Math.max(down, 4) };
+}
 
-  const head = el('div', 'team-head');
+function fitMarkers(node, a) {
+  const usable = node.pitch.clientWidth - COL_INSET * 2;
+  if (usable <= 0) return;
+  const gapPx = (tightestGaps(a).across / 100) * usable;
+  const width = Math.max(52, Math.min(88, Math.floor(gapPx) - 6));
+  node.pitch.style.setProperty('--card-w', `${width}px`);
+  node.pitch.classList.toggle('tight', width < 66);
+}
 
-  // The swatch doubles as the kit picker.
-  const swatch = el('button', 'team-swatch');
-  swatch.type = 'button';
-  swatch.setAttribute('aria-haspopup', 'true');
-  swatch.addEventListener('click', (e) => {
-    e.stopPropagation();
-    openColorPicker(id, swatch);
-  });
+// The pitch is fluid, so a window resize can change what fits.
+window.addEventListener('resize', () => {
+  if (matchNode && lastLayout) fitMarkers(matchNode, lastLayout);
+});
 
-  const name = el('input', 'team-name');
-  name.readOnly = true;
-  name.tabIndex = -1;
-  name.setAttribute('aria-label', 'Team name, taken from the kit colour');
-  name.title = 'Named after the kit — change the colour to rename';
+function renderPitches(a) {
+  if (!matchNode) {
+    matchNode = buildMatchCard();
+    $('#pitches').appendChild(matchNode.root);
+  }
+  updateMatchCard(matchNode, a);
+}
 
-  const count = el('span', 'team-count');
-  const formation = el('select', 'formation-sel');
-  formation.setAttribute('aria-label', 'Formation');
-  formation.innerHTML = Object.entries(FORMATIONS)
-    .map(([key, f]) => `<option value="${key}">${f.sideLabel} · ${f.name}</option>`).join('');
-  formation.addEventListener('change', () => send({ type: 'team:set', team: id, formation: formation.value }));
-  head.append(swatch, name, count, formation);
+/** Place a marker or ghost using the combined-pitch coordinates. */
+function positionOnPitch(node, at) {
+  node.style.left = `calc(${COL_INSET}px + ${at.x / 100} * (100% - ${COL_INSET * 2}px))`;
+  node.style.top =
+    `calc(${ROW_INSET_TOP}px + ${at.y / 100} * (100% - ${ROW_INSET_TOP + ROW_INSET_BOTTOM}px))`;
+}
 
-  const status = el('div', 'team-status');
+function buildMatchCard() {
+  const root = el('section', 'match-card');
 
-  const pitch = el('div', 'pitch');
+  // ── header: both kits either side of a VS badge
+  const head = el('div', 'match-head');
+  const sides = {};
+  for (const id of ['A', 'B']) {
+    const side = el('div', `match-side side-${id}`);
+    const swatch = el('button', 'team-swatch');
+    swatch.type = 'button';
+    swatch.setAttribute('aria-haspopup', 'true');
+    swatch.addEventListener('click', (e) => { e.stopPropagation(); openColorPicker(id, swatch); });
+
+    const name = el('span', 'match-team-name');
+    const count = el('span', 'team-count');
+    const formation = el('select', 'formation-sel');
+    formation.setAttribute('aria-label', 'Formation');
+    formation.innerHTML = Object.entries(FORMATIONS)
+      .map(([key, f]) => `<option value="${key}">${f.sideLabel} · ${f.name}</option>`).join('');
+    formation.addEventListener('change', () => send({ type: 'team:set', team: id, formation: formation.value }));
+
+    side.append(swatch, name, count, formation);
+    head.appendChild(side);
+    sides[id] = { side, swatch, name, count, formation };
+    if (id === 'A') head.appendChild(el('div', 'match-vs', 'VS'));
+  }
+
+  const status = el('div', 'match-status');
+
+  const pitch = el('div', 'pitch combined');
   pitch.dataset.drop = 'pitch';
-  pitch.dataset.team = id;
   pitch.innerHTML = pitchMarkings();
 
-  const bench = el('div', 'bench');
-  bench.dataset.drop = 'bench';
-  bench.dataset.team = id;
-  bench.innerHTML = '<div class="bench-label">Bench</div>';
-  const benchRow = el('div', 'bench-row');
-  bench.appendChild(benchRow);
+  const benches = el('div', 'benches');
+  const benchNodes = {};
+  for (const id of ['A', 'B']) {
+    const bench = el('div', 'bench');
+    bench.dataset.drop = 'bench';
+    bench.dataset.team = id;
+    const label = el('div', 'bench-label');
+    const row = el('div', 'bench-row');
+    bench.append(label, row);
+    benches.appendChild(bench);
+    benchNodes[id] = { bench, label, row };
+  }
 
-  root.append(head, status, pitch, bench);
-  return { root, swatch, name, count, formation, status, pitch, benchRow };
+  root.append(head, status, pitch, benches);
+  return { root, sides, status, pitch, benchNodes };
 }
 
+/** A full pitch: both goals, both boxes, halfway line. */
 function pitchMarkings() {
-  // viewBox matches the .pitch aspect ratio; own goal at the bottom, attacking up.
-  return `<svg class="markings" viewBox="0 0 68 88" preserveAspectRatio="none" aria-hidden="true">
-    <g fill="none" stroke="var(--pitch-line)" stroke-width=".4">
-      <rect x="1.2" y="1.2" width="65.6" height="85.6" />
-      <line x1="1.2" y1="44" x2="66.8" y2="44" />
-      <circle cx="34" cy="44" r="8.5" />
-      <circle cx="34" cy="44" r=".7" fill="var(--pitch-line)" stroke="none" />
-      <rect x="14" y="1.2" width="40" height="13" />
-      <rect x="24.5" y="1.2" width="19" height="5" />
-      <circle cx="34" cy="9.5" r=".6" fill="var(--pitch-line)" stroke="none" />
-      <path d="M23.5 14 A 8.5 8.5 0 0 0 44.5 14" />
-      <rect x="14" y="73.8" width="40" height="13" />
-      <rect x="24.5" y="81.8" width="19" height="5" />
-      <circle cx="34" cy="78.5" r=".6" fill="var(--pitch-line)" stroke="none" />
-      <path d="M23.5 73.8 A 8.5 8.5 0 0 1 44.5 73.8" />
+  return `<svg class="markings" viewBox="0 0 68 104" preserveAspectRatio="none" aria-hidden="true">
+    <g fill="none" stroke="var(--pitch-line)" stroke-width=".35">
+      <rect x="1.2" y="1.2" width="65.6" height="101.6" />
+      <line x1="1.2" y1="52" x2="66.8" y2="52" />
+      <circle cx="34" cy="52" r="8.5" />
+      <circle cx="34" cy="52" r=".6" fill="var(--pitch-line)" stroke="none" />
+
+      <rect x="14" y="1.2" width="40" height="14" />
+      <rect x="24.5" y="1.2" width="19" height="5.5" />
+      <circle cx="34" cy="10.5" r=".6" fill="var(--pitch-line)" stroke="none" />
+      <path d="M23.8 15.2 A 8.5 8.5 0 0 0 44.2 15.2" />
+
+      <rect x="14" y="88.8" width="40" height="14" />
+      <rect x="24.5" y="97.3" width="19" height="5.5" />
+      <circle cx="34" cy="93.5" r=".6" fill="var(--pitch-line)" stroke="none" />
+      <path d="M23.8 88.8 A 8.5 8.5 0 0 1 44.2 88.8" />
+
+      <path d="M1.2 4.2 A 3 3 0 0 0 4.2 1.2" />
+      <path d="M63.8 1.2 A 3 3 0 0 0 66.8 4.2" />
+      <path d="M1.2 99.8 A 3 3 0 0 1 4.2 102.8" />
+      <path d="M66.8 99.8 A 3 3 0 0 0 63.8 102.8" />
     </g>
   </svg>`;
 }
 
 function shirtSVG(color, label) {
-  // A white shirt needs dark initials and a firmer outline; a black one the reverse.
   const ink = textOn(color);
   const edge = outlineOn(color);
   const collar = isLight(color) ? 'rgba(15,23,42,.18)' : 'rgba(0,0,0,.30)';
   const halo = isLight(color) ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.35)';
-  return `<svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
+  return `<svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true">
     <path d="M12 7 L18.5 4 Q24 8.5 29.5 4 L36 7 L45 13.5 L39.5 20.5 L36.5 18 V44 H11.5 V18 L8.5 20.5 L3 13.5 Z"
           fill="${color}" stroke="${edge}" stroke-width="1.2" stroke-linejoin="round"/>
     <path d="M18.5 4 Q24 8.5 29.5 4 L27.5 8.5 Q24 11 20.5 8.5 Z" fill="${collar}"/>
-    <text x="24" y="34" text-anchor="middle" font-size="13" font-weight="800"
+    <text x="24" y="34" text-anchor="middle" font-size="14" font-weight="800"
           fill="${ink}" style="paint-order:stroke" stroke="${halo}" stroke-width="2.5">${esc(label)}</text>
   </svg>`;
 }
 
-function updateTeamCard(node, t, a) {
-  node.swatch.style.background = t.team.color;
-  node.swatch.title = `${t.team.name} kit: ${colorName(t.team.color)} — click to change`;
-  node.swatch.setAttribute('aria-label', `${t.team.name} kit colour, ${colorName(t.team.color)}. Click to change.`);
-  setVal(node.name, t.team.name);
-  if (document.activeElement !== node.formation) node.formation.value = t.team.formation;
-
-  node.count.textContent = `${t.playing.length}/${t.formation.size}`;
-  node.count.classList.toggle('over', t.playing.length !== t.formation.size);
-
-  // A clash is the loud problem; an uncovered position is the quiet one.
-  const clashes = t.conflicts.length;
-  const gaps = t.missing.filter((m) => m.pos !== 'GK').length;
-  const gapNote = gaps ? ` · ${gaps} position${gaps > 1 ? 's' : ''} unfilled` : '';
-  node.status.className = `team-status ${clashes ? 'clash' : gaps ? 'warn' : t.balanced ? 'good' : ''}`;
-  node.status.textContent = !t.playing.length ? 'Drop players here to build this side.'
-    : clashes ? `⚠ ${clashes} position clash${clashes > 1 ? 'es' : ''}${gapNote}`
-    : t.balanced ? '✓ Evenly spread — every position covered once'
-    : gaps ? `${gaps} position${gaps > 1 ? 's' : ''} still unfilled`
-    : `${t.free} spot${t.free > 1 ? 's' : ''} still open`;
-
-  // Empty anchors — one ghost per position the formation wants but nobody plays.
-  $$('.slot, .stack, .anchor-ghost', node.pitch).forEach((n) => n.remove());
-  const covered = {};
-  for (const p of t.playing) covered[p.position] = (covered[p.position] ?? 0) + 1;
-  for (const anchor of t.formation.anchors) {
-    if (covered[anchor.pos] > 0) { covered[anchor.pos] -= 1; continue; }
-    const ghost = el('div', 'anchor-ghost', `<span>${esc(anchor.pos)}</span>`);
-    ghost.style.left = `${anchor.x}%`;
-    ghost.style.top = `${anchor.y}%`;
-    ghost.dataset.anchor = anchor.pos;
-    node.pitch.appendChild(ghost);
+function updateMatchCard(node, a) {
+  for (const id of ['A', 'B']) {
+    const t = a.teams[id];
+    const s = node.sides[id];
+    s.swatch.style.background = t.team.color;
+    s.swatch.title = `${t.team.name} kit: ${colorName(t.team.color)} — click to change`;
+    s.swatch.setAttribute('aria-label', `${t.team.name} kit colour, ${colorName(t.team.color)}. Click to change.`);
+    s.name.textContent = t.team.name;
+    s.count.textContent = `${t.playing.length}/${t.formation.size}`;
+    s.count.classList.toggle('over', t.playing.length !== t.formation.size);
+    if (document.activeElement !== s.formation) s.formation.value = t.team.formation;
   }
 
-  for (const spot of t.spots) node.pitch.appendChild(spotNode(t, spot, a));
+  // one line covering both sides
+  const lines = [];
+  for (const id of ['A', 'B']) {
+    const t = a.teams[id];
+    const clashes = t.conflicts.length;
+    const gaps = t.missing.filter((m) => m.pos !== 'GK').length;
+    if (!t.playing.length) lines.push({ cls: '', text: `${t.team.name}: nobody on the pitch yet` });
+    else if (clashes) lines.push({ cls: 'clash', text: `${t.team.name}: ⚠ ${clashes} position clash${clashes > 1 ? 'es' : ''}` });
+    else if (gaps) lines.push({ cls: 'warn', text: `${t.team.name}: ${gaps} position${gaps > 1 ? 's' : ''} unfilled` });
+    else lines.push({ cls: 'good', text: `${t.team.name}: ✓ evenly spread` });
+  }
+  node.status.innerHTML = lines
+    .map((l) => `<span class="status-part ${l.cls}">${esc(l.text)}</span>`).join('');
 
-  node.benchRow.innerHTML = '';
-  if (!t.bench.length) {
-    node.benchRow.appendChild(el('span', 'bench-empty', 'Drop a player here to bench them.'));
-  } else {
-    for (const p of t.bench) {
-      const b = el('div', `bench-item${selectedId === p.id ? ' selected' : ''}`);
-      b.dataset.player = p.id;
-      b.tabIndex = 0;
-      b.innerHTML = `<span class="mini role-${groupOf(p.position)}">${esc(p.position)}</span>${esc(p.name)}`;
-      node.benchRow.appendChild(b);
+  // ── the pitch
+  $$('.slot, .stack, .anchor-ghost', node.pitch).forEach((n) => n.remove());
+
+  // Tall enough that even the closest pair of rows clears a marker's height.
+  const gaps = tightestGaps(a);
+  const needed = ROW_INSET_TOP + ROW_INSET_BOTTOM + (ROW_MIN_HEIGHT / (gaps.down / 100));
+  node.pitch.style.minHeight = `${Math.round(Math.min(needed, 1500))}px`;
+
+  // Markers are sized from the space the formation actually leaves between two
+  // players in the same row, so three across a narrow pitch shrink to fit rather
+  // than overlapping.
+  lastLayout = a;
+  fitMarkers(node, a);
+
+  for (const [id, onTop] of [['A', true], ['B', false]]) {
+    const t = a.teams[id];
+
+    for (const empty of t.emptySlots) {
+      const ghost = el('div', 'anchor-ghost', `<span>${esc(empty.pos)}</span>`);
+      positionOnPitch(ghost, combinedPoint(empty, onTop));
+      ghost.dataset.anchor = empty.pos;
+      ghost.dataset.team = id;
+      node.pitch.appendChild(ghost);
+    }
+    for (const spot of t.spots) {
+      const marker = spotNode(t, spot, a);
+      positionOnPitch(marker, combinedPoint(spot, onTop));
+      node.pitch.appendChild(marker);
+    }
+  }
+
+  // ── benches, one per side
+  for (const id of ['A', 'B']) {
+    const t = a.teams[id];
+    const b = node.benchNodes[id];
+    b.bench.style.setProperty('--bench-accent', t.team.color);
+    b.label.textContent = `${t.team.name} bench`;
+    b.row.innerHTML = '';
+    if (!t.bench.length) {
+      b.row.appendChild(el('span', 'bench-empty', 'Drop a player here to bench them.'));
+    } else {
+      for (const p of t.bench) {
+        const item = el('div', `bench-item${selectedId === p.id ? ' selected' : ''}`);
+        item.dataset.player = p.id;
+        item.tabIndex = 0;
+        item.innerHTML = `<span class="mini role-${groupOf(p.position)}">${esc(p.position)}</span>${esc(p.name)}`;
+        b.row.appendChild(item);
+      }
     }
   }
 }
@@ -685,8 +785,6 @@ function updateTeamCard(node, t, a) {
  */
 function positionLabel(player, spot) {
   if (player.position === spot.pos) return esc(spot.pos);
-  // Bracketed rather than a bare superscript, so it still reads correctly if the
-  // styling is lost or the text is copied out.
   return `${esc(spot.pos)}<span class="ps-own">(${esc(player.position)})</span>`;
 }
 
@@ -697,23 +795,21 @@ function positionAria(player, spot) {
 }
 
 /**
- * One point on the pitch. Usually a single player; when two or more play the
- * same position they are drawn overlapping, because they are literally trying
- * to stand in the same place.
+ * One point on the pitch. Usually a single player; when two or more compete for
+ * the same slot they are drawn overlapping, because that is what is happening.
  */
 function spotNode(t, spot, a) {
   const single = spot.players.length === 1;
   const node = el('div', single ? 'slot filled' : 'slot stack conflict');
-  node.style.left = `${spot.x}%`;
-  node.style.top = `${spot.y}%`;
   node.dataset.team = t.id;
-  node.style.zIndex = single ? 1 : 3;      // a clash should never hide behind a marker
+  node.style.zIndex = single ? 2 : 4;
 
   if (single) {
     const p = spot.players[0];
     node.dataset.player = p.id;
     node.tabIndex = 0;
     if (selectedId === p.id) node.classList.add('selected');
+    if (p.position !== spot.pos) node.classList.add('covering');
     node.innerHTML =
       `<div class="shirt-box">${shirtSVG(t.team.color, initials(p.name))}` +
       `<button class="x" title="Send ${esc(p.name)} back to the squad" aria-label="Send ${esc(p.name)} back to the squad">✕</button></div>` +
@@ -721,7 +817,6 @@ function spotNode(t, spot, a) {
       `<div class="ps">${positionLabel(p, spot)}</div></div>`;
     node.setAttribute('aria-label', `${p.name}, ${positionAria(p, spot)}, ${t.team.name}. Press Enter for options.`);
     node.title = `${p.name}\n${positionAria(p, spot)}\n${t.team.name}`;
-    if (p.position !== spot.pos) node.classList.add('covering');
     node.querySelector('.x').addEventListener('click', (e) => {
       e.stopPropagation();
       send({ type: 'player:assign', id: p.id, team: null });
@@ -729,24 +824,20 @@ function spotNode(t, spot, a) {
     return node;
   }
 
-  // ── the clash graphic ───────────────────────────────────────────────────
   const label = labelOf(spot.pos);
   const names = spot.players.map((p) => p.name).join(' and ');
-
-  // Each shirt in the pile is grabbable in its own right, so a stacked player
-  // can be dragged out by their shirt and not only by their name plate.
   const shirts = spot.players
     .map((p, i) => `<span class="stack-shirt${selectedId === p.id ? ' selected' : ''}"
         data-player="${p.id}" tabindex="0" style="z-index:${spot.players.length - i}"
-        title="${esc(p.name)} — ${esc(label)}"
-        aria-label="${esc(p.name)}, ${esc(label)}, ${esc(t.team.name)}, position clash. Press Enter for options.">
+        title="${esc(p.name)} — ${esc(positionAria(p, spot))}"
+        aria-label="${esc(p.name)}, ${esc(positionAria(p, spot))}, ${esc(t.team.name)}, position clash.">
         ${shirtSVG(t.team.color, initials(p.name))}</span>`)
     .join('');
 
   const plates = spot.players.map((p) => `
     <div class="plate${selectedId === p.id ? ' selected' : ''}" data-player="${p.id}" tabindex="0"
          title="${esc(p.name)} — ${esc(positionAria(p, spot))}"
-         aria-label="${esc(p.name)}, ${esc(positionAria(p, spot))}, ${esc(t.team.name)}, position clash. Press Enter for options.">
+         aria-label="${esc(p.name)}, ${esc(positionAria(p, spot))}, ${esc(t.team.name)}, position clash.">
       <div class="nm">${esc(p.name)}</div>
     </div>`).join('');
 
@@ -754,7 +845,7 @@ function spotNode(t, spot, a) {
     <div class="stack-shirts">
       ${shirts}
       <span class="stack-badge" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18">
+        <svg viewBox="0 0 24 24" width="16" height="16">
           <path d="M12 2.6 L22.4 20.6 H1.6 Z" fill="#ffc247" stroke="#7a5200" stroke-width="1.4" stroke-linejoin="round"/>
           <rect x="11" y="8.4" width="2" height="6" rx="1" fill="#4a3200"/>
           <circle cx="12" cy="17.2" r="1.2" fill="#4a3200"/>
@@ -766,9 +857,9 @@ function spotNode(t, spot, a) {
     <div class="stack-tag">${esc(spot.pos)} · clash</div>`;
 
   node.setAttribute('role', 'group');
-  node.setAttribute('aria-label',
-    `Position clash: ${spot.players.length} ${labelOf(spot.pos)}s on ${t.team.name} — ${names}.`);
+  node.setAttribute('aria-label', `Position clash: ${spot.players.length} ${label}s on ${t.team.name} — ${names}.`);
   node.title = `${spot.players.length} ${label}s on ${t.team.name}\n${names}\n\nMove one to the other team.`;
+  void a;
   return node;
 }
 
@@ -930,6 +1021,7 @@ function installDragEngine() {
     $$('.drop-hot').forEach((n) => n.classList.remove('drop-hot'));
     $$('.anchor-target').forEach((n) => n.classList.remove('anchor-target'));
     $$('.swap-target').forEach((n) => n.classList.remove('swap-target'));
+    $$('.aim-top, .aim-bottom').forEach((n) => n.classList.remove('aim-top', 'aim-bottom'));
   };
 
   /** What is under the pointer, ignoring the ghost that follows it. */
@@ -1001,11 +1093,14 @@ function installDragEngine() {
     target.classList.add('drop-hot');
 
     if (target.dataset.drop === 'pitch') {
-      // Dropping on a pitch means "join this side" — the position they play
-      // decides where they stand, so highlight that spot instead.
-      const team = target.dataset.team;
+      // Which half you are over is the side they join; their position decides
+      // where they stand, so highlight that slot rather than a drop point.
+      const team = halfUnder(target, e.clientY);
       tag.textContent = `→ ${state.teams[team].name}`;
-      target.querySelector(`.anchor-ghost[data-anchor="${drag.player.position}"]`)?.classList.add('anchor-target');
+      target.classList.add(team === 'A' ? 'aim-top' : 'aim-bottom');
+      target.querySelector(
+        `.anchor-ghost[data-team="${team}"][data-anchor="${drag.player.position}"]`,
+      )?.classList.add('anchor-target');
     } else {
       tag.textContent = target.dataset.drop === 'bench' ? '→ Bench' : '→ Squad';
     }
@@ -1026,7 +1121,7 @@ function installDragEngine() {
         if (canSwap(playerById(selectedId), playerById(d.id))) swapPlayers(selectedId, d.id);
         else {
           const target = e.target?.closest?.('[data-drop]') ?? null;
-          if (target) dropOn(selectedId, target);
+          if (target) dropOn(selectedId, target, e.clientY);
         }
         selectedId = null;
       } else {
@@ -1043,7 +1138,7 @@ function installDragEngine() {
     if (swap) { swapPlayers(d.id, swap.id); return; }
 
     const target = hitTest(e.clientX, e.clientY);
-    if (target) dropOn(d.id, target);
+    if (target) dropOn(d.id, target, e.clientY);
     else render();                        // dropped nowhere: snap the marker back
   });
 
@@ -1063,7 +1158,7 @@ function installDragEngine() {
     if (!selectedId || performance.now() - handledUpAt < 400) return;
     const target = e.target?.closest?.('[data-drop]') ?? null;
     if (!target || target.dataset.player) return;
-    dropOn(selectedId, target);
+    dropOn(selectedId, target, e.clientY);
     selectedId = null;
     render();
   });
@@ -1097,12 +1192,20 @@ function installDragEngine() {
   }
 }
 
-/** Where a player is dropped only decides their side, never their spot. */
-function dropOn(playerId, target) {
+/**
+ * Where a player is dropped decides their side, never their spot. Both teams
+ * share one pitch now, so the half you release over is the side they join.
+ */
+function halfUnder(pitchEl, clientY) {
+  const r = pitchEl.getBoundingClientRect();
+  return Number.isFinite(clientY) && clientY > r.top + r.height / 2 ? 'B' : 'A';
+}
+
+function dropOn(playerId, target, clientY) {
   const kind = target.dataset.drop;
   if (kind === 'pool') return send({ type: 'player:assign', id: playerId, team: null });
   if (kind === 'bench') return send({ type: 'player:assign', id: playerId, team: target.dataset.team, benched: true });
-  if (kind === 'pitch') return send({ type: 'player:assign', id: playerId, team: target.dataset.team });
+  if (kind === 'pitch') return send({ type: 'player:assign', id: playerId, team: halfUnder(target, clientY) });
 }
 
 /** Two players are worth trading only if they are not already in the same place. */
@@ -1236,17 +1339,6 @@ function openShare() {
  * so the picture stays sharp when someone zooms in or a chat app re-encodes it.
  */
 const PNG_SCALE = 3;
-
-/** Where a player stands on the combined pitch, as a percentage of it. */
-function combinedPoint(spot, onTop) {
-  // A formation is written from its own team's view: y=90 is their goal, y=20 is
-  // the opposition's. The top side defends the top of the image and attacks
-  // downward, so their coordinates are flipped — and with them their left and
-  // right, which is why x is mirrored too.
-  return onTop
-    ? { x: 100 - spot.x, y: (100 - spot.y) / 2 }
-    : { x: spot.x, y: 50 + spot.y / 2 };
-}
 
 function downloadPng() {
   const a = analyse();

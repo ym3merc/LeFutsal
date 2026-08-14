@@ -40,10 +40,20 @@ currently editing, and a ring around any player card someone else is dragging. U
 **16 people** can edit at once; the 17th is politely turned away. Extra tabs from the
 same person don't use up a slot.
 
+**One pitch, both sides.** The board is a single pitch with the two teams facing each
+other, the way a team sheet is read — the same picture the shared image produces. Drop a
+player in the **top half** and they join that side, the **bottom half** for the other;
+the half you are over lights up while you drag.
+
+The pitch sizes itself to its contents rather than to a fixed shape: markers shrink to
+the space the formation leaves between two players in a row, and the pitch grows tall
+enough that even the closest pair of rows — a keeper and their defence — clears a name
+plate. That holds on a phone and on a desktop, and it is re-measured when the window
+changes.
+
 **The position places the player.** Every player is added with the position they
 actually play, and that is what puts them on the pitch — nobody is positioned by hand.
-Drag someone onto a side and they take up their own position automatically. Positions
-the formation wants but nobody covers show as dashed circles.
+Positions the formation wants but nobody covers show as dashed circles.
 
 **Two players competing for one slot collide, visibly.** This is what the app is for.
 When more players want a role than the side can field, they are drawn **stacked on top

@@ -138,7 +138,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ══════════════════════════════════════════════════════════════ layout */
 .layout {
-  flex: 1; display: grid; grid-template-columns: 250px minmax(0, 1fr) 270px;
+  flex: 1; display: grid; grid-template-columns: 216px minmax(0, 1fr) 244px;
   gap: 12px; padding: 12px; min-height: 0;
 }
 .panel {
@@ -646,3 +646,63 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .ghost-input[readonly], .team-name[readonly] { cursor: default; }
 .ghost-input[readonly]:hover, .team-name[readonly]:hover { border-color: transparent; }
 .ghost-input[readonly]:focus, .team-name[readonly]:focus { border-color: transparent; background: transparent; }
+
+/* ══════════════════════════════════ both sides on one pitch ══════════════ */
+.match-card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  display: flex; flex-direction: column; overflow: hidden; min-width: 0;
+  max-width: 620px; width: 100%; margin: 0 auto;
+}
+
+.match-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.match-side { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+.match-side.side-B { flex-direction: row-reverse; }
+.match-team-name { font-weight: 800; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.match-vs {
+  flex: none; width: 34px; height: 34px; border-radius: 50%;
+  background: var(--bg-2); border: 1px solid var(--line);
+  display: grid; place-items: center; font-size: 11px; font-weight: 900; color: var(--text-dim);
+}
+
+.match-status {
+  display: flex; gap: 10px; flex-wrap: wrap; justify-content: space-between;
+  padding: 7px 12px 9px; font-size: 12.5px; font-weight: 600; color: var(--text-faint);
+}
+.status-part.good { color: var(--accent); }
+.status-part.warn { color: var(--text-dim); }
+.status-part.clash { color: var(--warn); font-weight: 700; }
+
+/* the pitch is now a full one, both goals drawn */
+.pitch.combined { aspect-ratio: 68 / 104; }
+.pitch.combined.aim-top::before,
+.pitch.combined.aim-bottom::before {
+  content: ''; position: absolute; left: 0; right: 0; height: 50%;
+  background: rgba(255, 255, 255, .13); pointer-events: none;
+  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .6);
+}
+.pitch.combined.aim-top::before { top: 0; }
+.pitch.combined.aim-bottom::before { bottom: 0; }
+
+/* smaller markers, because sixteen of them now share one pitch */
+.pitch.combined .slot { --card-w: 74px; width: var(--card-w); }
+.pitch.combined .shirt-box { width: 40px; height: 40px; }
+.pitch.combined .anchor-ghost { width: 38px; height: 38px; }
+.pitch.combined .plate .nm { font-size: 11px; }
+.pitch.combined .plate .ps { font-size: 9.5px; }
+
+.benches { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); }
+.benches .bench { border-top: 0; background: var(--panel); min-height: 62px; }
+.benches .bench-label { color: var(--bench-accent, var(--text-faint)); }
+
+/* sixteen players share this pitch, so the markers are trimmed to suit */
+.pitch.combined .shirt-box { width: 36px; height: 36px; }
+.pitch.combined .shirt-box svg { width: 36px; height: 36px; }
+.pitch.combined .plate { padding: 2px; }
+.pitch.combined .plate .nm { font-size: 10.5px; line-height: 1.15; }
+.pitch.combined .plate .ps { font-size: 9px; }
+.pitch.combined .anchor-ghost { width: 34px; height: 34px; }
+.pitch.combined .anchor-ghost span { font-size: 10px; }
+.pitch.combined .stack-shirt { margin-left: -18px; }
+.pitch.combined.tight .plate .nm { font-size: 9.5px; }
+.pitch.combined.tight .shirt-box,
+.pitch.combined.tight .shirt-box svg { width: 32px; height: 32px; }

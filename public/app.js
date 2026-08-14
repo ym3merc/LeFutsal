@@ -653,31 +653,63 @@ function buildMatchCard() {
   return { root, sides, status, pitch, benchNodes };
 }
 
-/** A full pitch: both goals, both boxes, halfway line. */
+/**
+ * A full pitch: both goals, both boxes, halfway line.
+ *
+ * The geometry mirrors `drawFullPitch` in the PNG export — same insets, same
+ * box proportions, same netting — so the board and the downloaded image are
+ * the same picture at two sizes.
+ */
 function pitchMarkings() {
   return `<svg class="markings" viewBox="0 0 68 104" preserveAspectRatio="none" aria-hidden="true">
-    <g fill="none" stroke="var(--pitch-line)" stroke-width=".35">
-      <rect x="1.2" y="1.2" width="65.6" height="101.6" />
-      <line x1="1.2" y1="52" x2="66.8" y2="52" />
+    <g fill="none" stroke="var(--pitch-line)" stroke-width=".35" stroke-linejoin="round">
+      <rect x="2.6" y="2.6" width="62.8" height="98.8" />
+      <line x1="2.6" y1="52" x2="65.4" y2="52" />
       <circle cx="34" cy="52" r="8.5" />
       <circle cx="34" cy="52" r=".6" fill="var(--pitch-line)" stroke="none" />
 
-      <rect x="14" y="1.2" width="40" height="14" />
-      <rect x="24.5" y="1.2" width="19" height="5.5" />
-      <circle cx="34" cy="10.5" r=".6" fill="var(--pitch-line)" stroke="none" />
-      <path d="M23.8 15.2 A 8.5 8.5 0 0 0 44.2 15.2" />
+      <rect x="15.8" y="2.6" width="36.4" height="14.3" />
+      <rect x="25.2" y="2.6" width="17.6" height="5.4" />
+      <circle cx="34" cy="12.3" r=".55" fill="var(--pitch-line)" stroke="none" />
+      <path d="M26.85 16.9 A 8.5 8.5 0 0 0 41.15 16.9" />
 
-      <rect x="14" y="88.8" width="40" height="14" />
-      <rect x="24.5" y="97.3" width="19" height="5.5" />
-      <circle cx="34" cy="93.5" r=".6" fill="var(--pitch-line)" stroke="none" />
-      <path d="M23.8 88.8 A 8.5 8.5 0 0 1 44.2 88.8" />
+      <rect x="15.8" y="87.1" width="36.4" height="14.3" />
+      <rect x="25.2" y="96" width="17.6" height="5.4" />
+      <circle cx="34" cy="91.7" r=".55" fill="var(--pitch-line)" stroke="none" />
+      <path d="M26.85 87.1 A 8.5 8.5 0 0 1 41.15 87.1" />
 
-      <path d="M1.2 4.2 A 3 3 0 0 0 4.2 1.2" />
-      <path d="M63.8 1.2 A 3 3 0 0 0 66.8 4.2" />
-      <path d="M1.2 99.8 A 3 3 0 0 1 4.2 102.8" />
-      <path d="M66.8 99.8 A 3 3 0 0 0 63.8 102.8" />
+      <path d="M2.6 5.6 A 3 3 0 0 0 5.6 2.6" />
+      <path d="M62.4 2.6 A 3 3 0 0 0 65.4 5.6" />
+      <path d="M2.6 98.4 A 3 3 0 0 1 5.6 101.4" />
+      <path d="M65.4 98.4 A 3 3 0 0 0 62.4 101.4" />
     </g>
+    ${goalMarkings(2.6, -1)}
+    ${goalMarkings(101.4, 1)}
   </svg>`;
+}
+
+/** One goal behind the line at `lineY`, netting first and posts over the top. */
+function goalMarkings(lineY, dir) {
+  const w = 14.8;
+  const depth = 1.8;
+  const left = 34 - w / 2;
+  const top = dir < 0 ? lineY - depth : lineY;
+  const mesh = [];
+  for (let i = 1; i < 12; i++) {
+    const x = (left + (w / 12) * i).toFixed(2);
+    mesh.push(`M${x} ${top} V${(top + depth).toFixed(2)}`);
+  }
+  for (let i = 1; i < 3; i++) {
+    const y = (top + (depth / 3) * i).toFixed(2);
+    mesh.push(`M${left.toFixed(2)} ${y} H${(left + w).toFixed(2)}`);
+  }
+  const back = dir < 0 ? top : top + depth;
+  return `<g aria-hidden="true">
+    <rect x="${left}" y="${top}" width="${w}" height="${depth}" fill="rgba(255,255,255,.10)" />
+    <path d="${mesh.join(' ')}" fill="none" stroke="rgba(255,255,255,.55)" stroke-width=".12" />
+    <path d="M${left} ${lineY} V${back} H${left + w} V${lineY}"
+          fill="none" stroke="#fff" stroke-width=".4" stroke-linejoin="round" />
+  </g>`;
 }
 
 function shirtSVG(color, label) {
@@ -1472,28 +1504,52 @@ function drawShirtIcon(g, x, y, size, color, ink) {
   g.restore();
 }
 
-/** A full pitch seen from above: both goals, both boxes, mown stripes. */
+/**
+ * A full pitch seen from above.
+ *
+ * The grass is a gradient with mown bands laid over it as translucent light and
+ * dark passes, rather than two flat greens — a mower leaves subtle stripes, and
+ * blocks of solid colour read as a diagram instead of a field. A soft vignette
+ * darkens the edges the way a wide photograph falls off.
+ */
 function drawFullPitch(g, x, y, w, h) {
   g.save();
-  roundRect(g, x, y, w, h, 14);
+  roundRect(g, x, y, w, h, 12);
   g.clip();
 
-  const bands = 14;
+  const turf = g.createLinearGradient(0, y, 0, y + h);
+  turf.addColorStop(0, '#41a457');
+  turf.addColorStop(0.5, '#379a4c');
+  turf.addColorStop(1, '#41a457');
+  g.fillStyle = turf;
+  g.fillRect(x, y, w, h);
+
+  const bands = 16;
+  const bandH = h / bands;
   for (let i = 0; i < bands; i++) {
-    g.fillStyle = i % 2 ? '#2a9b4f' : '#249048';
-    g.fillRect(x, y + (h / bands) * i, w, h / bands + 1);
+    g.fillStyle = i % 2 ? 'rgba(255, 255, 255, .055)' : 'rgba(0, 40, 12, .055)';
+    g.fillRect(x, y + bandH * i, w, bandH + 0.5);
   }
 
-  const line = 'rgba(255,255,255,.85)';
-  g.strokeStyle = line;
-  g.lineWidth = 3;
+  const vignette = g.createRadialGradient(
+    x + w / 2, y + h / 2, Math.min(w, h) * 0.25,
+    x + w / 2, y + h / 2, Math.max(w, h) * 0.72,
+  );
+  vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  vignette.addColorStop(1, 'rgba(0, 30, 10, .30)');
+  g.fillStyle = vignette;
+  g.fillRect(x, y, w, h);
 
-  const m = 22;                                   // margin from the card edge
+  // ── markings
+  const m = 30;                       // room between the card edge and the goal line
   const px = x + m;
   const py = y + m;
   const pw = w - m * 2;
   const ph = h - m * 2;
 
+  g.strokeStyle = 'rgba(255, 255, 255, .92)';
+  g.lineWidth = 3;
+  g.lineJoin = 'round';
   g.strokeRect(px, py, pw, ph);
 
   g.beginPath();
@@ -1501,82 +1557,100 @@ function drawFullPitch(g, x, y, w, h) {
   g.lineTo(px + pw, py + ph / 2);
   g.stroke();
 
+  const centreR = pw * 0.135;
   g.beginPath();
-  g.arc(px + pw / 2, py + ph / 2, pw * 0.145, 0, Math.PI * 2);
+  g.arc(px + pw / 2, py + ph / 2, centreR, 0, Math.PI * 2);
   g.stroke();
   g.beginPath();
   g.arc(px + pw / 2, py + ph / 2, 5, 0, Math.PI * 2);
-  g.fillStyle = line;
+  g.fillStyle = 'rgba(255, 255, 255, .92)';
   g.fill();
 
   const boxW = pw * 0.58;
-  const boxH = ph * 0.15;
-  const sixW = pw * 0.30;
-  const sixH = ph * 0.062;
+  const boxH = ph * 0.145;
+  const sixW = pw * 0.28;
+  const sixH = ph * 0.055;
 
   for (const end of [0, 1]) {
-    const flip = end === 0 ? 1 : -1;
+    const towardsCentre = end === 0 ? 1 : -1;
     const edge = end === 0 ? py : py + ph;
 
-    g.strokeStyle = line;
-    g.lineWidth = 3;
     g.strokeRect(px + (pw - boxW) / 2, end === 0 ? edge : edge - boxH, boxW, boxH);
     g.strokeRect(px + (pw - sixW) / 2, end === 0 ? edge : edge - sixH, sixW, sixH);
 
-    const spotY = edge + flip * ph * 0.105;
+    const spotY = edge + towardsCentre * ph * 0.098;
     g.beginPath();
-    g.arc(px + pw / 2, spotY, 5, 0, Math.PI * 2);
-    g.fillStyle = line;
+    g.arc(px + pw / 2, spotY, 4.5, 0, Math.PI * 2);
+    g.fillStyle = 'rgba(255, 255, 255, .92)';
     g.fill();
 
-    // the D outside the penalty area
+    // the D, clipped to the part outside the penalty area
+    g.save();
     g.beginPath();
-    g.arc(px + pw / 2, spotY, pw * 0.145,
-      end === 0 ? 0.22 * Math.PI : 1.22 * Math.PI,
-      end === 0 ? 0.78 * Math.PI : 1.78 * Math.PI);
-    g.strokeStyle = line;
+    const boxEdge = end === 0 ? edge + boxH : edge - boxH;
+    g.rect(px, end === 0 ? boxEdge : py, pw, end === 0 ? ph : boxEdge - py);
+    g.clip();
+    g.beginPath();
+    g.arc(px + pw / 2, spotY, centreR, 0, Math.PI * 2);
     g.stroke();
+    g.restore();
 
-    // corner arcs
     for (const side of [0, 1]) {
+      const cornerX = side === 0 ? px : px + pw;
       g.beginPath();
-      g.arc(side === 0 ? px : px + pw, edge, 18,
+      g.arc(cornerX, edge, 16,
         end === 0 ? (side === 0 ? 0 : 0.5 * Math.PI) : (side === 0 ? 1.5 * Math.PI : Math.PI),
         end === 0 ? (side === 0 ? 0.5 * Math.PI : Math.PI) : (side === 0 ? 2 * Math.PI : 1.5 * Math.PI));
       g.stroke();
     }
 
-    drawGoal(g, px + pw / 2, edge, pw * 0.20, m * 0.8, end === 0 ? -1 : 1);
+    drawGoal(g, px + pw / 2, edge, pw * 0.235, m - 8, end === 0 ? -1 : 1);
   }
 
   g.restore();
 }
 
-/** A goal with netting, sitting behind the goal line. */
+/**
+ * A goal behind the line, with netting. Drawn as a frame plus a fine mesh
+ * rather than a filled block, so it reads as a net at any size.
+ */
 function drawGoal(g, cx, lineY, width, depth, dir) {
   const left = cx - width / 2;
-  const back = lineY + dir * depth;
+  const top = dir < 0 ? lineY - depth : lineY;
   g.save();
-  g.strokeStyle = 'rgba(255,255,255,.95)';
-  g.lineWidth = 3;
-  g.strokeRect(left, Math.min(lineY, back), width, depth);
 
-  g.strokeStyle = 'rgba(255,255,255,.45)';
+  g.fillStyle = 'rgba(255, 255, 255, .10)';
+  g.fillRect(left, top, width, depth);
+
+  g.strokeStyle = 'rgba(255, 255, 255, .55)';
   g.lineWidth = 1;
-  for (let i = 1; i < 10; i++) {
-    const gx = left + (width / 10) * i;
+  const cols = 14;
+  const rows = 4;
+  for (let i = 1; i < cols; i++) {
+    const gx = left + (width / cols) * i;
     g.beginPath();
-    g.moveTo(gx, lineY);
-    g.lineTo(gx, back);
+    g.moveTo(gx, top);
+    g.lineTo(gx, top + depth);
     g.stroke();
   }
-  for (let i = 1; i < 4; i++) {
-    const gy = lineY + (dir * depth * i) / 4;
+  for (let i = 1; i < rows; i++) {
+    const gy = top + (depth / rows) * i;
     g.beginPath();
     g.moveTo(left, gy);
     g.lineTo(left + width, gy);
     g.stroke();
   }
+
+  // posts and crossbar last, so they sit over the mesh
+  g.strokeStyle = '#ffffff';
+  g.lineWidth = 4;
+  g.lineJoin = 'round';
+  g.beginPath();
+  g.moveTo(left, lineY);
+  g.lineTo(left, dir < 0 ? top : top + depth);
+  g.lineTo(left + width, dir < 0 ? top : top + depth);
+  g.lineTo(left + width, lineY);
+  g.stroke();
   g.restore();
 }
 

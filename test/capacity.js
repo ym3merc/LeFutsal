@@ -104,9 +104,10 @@ try {
     sockets[2].emit('op', { type: 'player:add', name: `NoPos-${Date.now().toString().slice(-4)}` }, r));
   ok('a player without a position is refused', !!noPos?.error, noPos?.error);
 
-  // 8 — tidy up the player this test added
-  const st = await new Promise((r) => sockets[0].once('state', r) && sockets[0].emit('op', { type: 'meta:set', venue: '' }));
-  const added = st.players.find((p) => p.name === name);
+  // 8 — tidy up the player this test added.
+  // Reuse the snapshot from step 5 rather than provoking a fresh one: this runs
+  // against whatever board is live, and the test must not edit anything else on it.
+  const added = s1?.players.find((p) => p.name === name);
   if (added) await new Promise((r) => sockets[0].emit('op', { type: 'player:remove', id: added.id }, r));
 } catch (err) {
   console.error('ERROR', err.message);

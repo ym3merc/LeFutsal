@@ -167,6 +167,8 @@ pitches to attach instead.
 | `ACCESS_CODE` | generated | The code shared in the group. Changing it signs everyone out. |
 | `SESSION_SECRET` | generated | Signs session cookies. Changing it signs everyone out. |
 | `MAX_USERS` | `16` | How many people may edit at once |
+| `DATABASE_URL` | *(unset)* | Postgres connection string. Set it and the board is kept there instead of `data/state.json` — which is what makes free hosting viable. |
+| `PGSSL_NO_VERIFY` | *(unset)* | Set to `1` only if a provider uses a private CA. |
 
 ```bash
 PORT=8080 ACCESS_CODE=SUNDAY-BALL npm start
@@ -178,10 +180,11 @@ It's a plain Node server with no native dependencies. The one hard requirement i
 that runs a **long-lived process** — it holds WebSocket connections, so serverless
 platforms (Vercel, Netlify, Cloudflare Workers) can't run it.
 
-**Render** — `render.yaml` in the repo configures the service; you only supply
-`ACCESS_CODE`. On the free plan the service sleeps after ~15 minutes idle and its
-filesystem is rebuilt on wake, so the team sheet resets. Switch to a paid plan and
-uncomment the disk block in `render.yaml` to keep it.
+**Free, and the board survives** — Render's free web service plus a free Neon Postgres.
+Neither asks for a card. Set `DATABASE_URL` and the lineup outlives restarts, redeploys
+and the free plan's sleep; the only cost is a 30–60 second cold start for whoever opens
+the link first after a quiet spell. Walkthrough:
+[deploy/free-hosting.md](deploy/free-hosting.md).
 
 **Google Cloud VM** — see [deploy/google-cloud.md](deploy/google-cloud.md). Never sleeps
 and keeps the team sheet on disk. `deploy/weekly-lineup.service` and `deploy/Caddyfile`
@@ -216,6 +219,8 @@ refused.
 
 ```
 server.js              Express + Socket.IO. Holds the board, validates every change.
+storage.js             Where the board is kept: a JSON file by default, or Postgres
+                       when DATABASE_URL is set. Writes are debounced and retried.
 public/formations.js   Positions, their homes, formation anchors, and the layout
                        that turns a squad into points on a pitch.
 public/teams.js        Kit palette and the contrast rules for shirt initials.

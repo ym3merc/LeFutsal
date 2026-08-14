@@ -1,11 +1,13 @@
 # Render blueprint. With this file in the repo, Render configures the service
-# itself — you only have to supply the access code.
+# itself — you only supply the access code and a database URL.
 #
-#   Render → New → Blueprint → pick this repo → set ACCESS_CODE → Apply
+#   Render → New → Blueprint → pick this repo → fill in the variables → Apply
 #
-# To keep the team sheet between restarts, change `plan: free` to `plan: starter`
-# and uncomment the disk block at the bottom. On the free plan the service sleeps
-# after ~15 minutes idle and its filesystem is rebuilt on wake, so the board resets.
+# Set DATABASE_URL to a free Neon Postgres string and the team sheet survives
+# restarts, redeploys and the free plan's sleep. Without it the board is written
+# to disk, which a free instance wipes whenever it recycles.
+#
+# Full walkthrough: deploy/free-hosting.md
 
 services:
   - type: web
@@ -23,11 +25,7 @@ services:
         sync: false            # prompted for on deploy, never stored in git
       - key: SESSION_SECRET    # Render generates a strong random value
         generateValue: true
+      - key: DATABASE_URL      # Neon/Supabase Postgres — this is what keeps the board
+        sync: false
       - key: MAX_USERS
         value: "16"
-
-    # Uncomment together with `plan: starter` so the lineup survives a restart.
-    # disk:
-    #   name: lineup-data
-    #   mountPath: /opt/render/project/src/data
-    #   sizeGB: 1

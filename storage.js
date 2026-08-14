@@ -1,0 +1,179 @@
+// Where the board is kept between restarts.
+//
+// Two backends, chosen by whether DATABASE_URL is set:
+//
+//   file      — a JSON file under data/. Zero setup, perfect locally, but it
+//               disappears on hosts with an ephemeral filesystem (which is every
+//               free plan). The default.
+//   postgres  — one row holding the whole board as JSONB. The board is small, so
+//               a single row is genuinely the right shape, and it survives
+//               restarts, redeploys and a service going to sleep.
+//
+// Both debounce writes: a drag produces a burst of changes and none of them need
+// to hit storage individually.
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+const WRITE_DEBOUNCE_MS = 400;
+
+/**
+ * @param {object} opts
+ * @param {string} [opts.databaseUrl]  Postgres connection string; file mode when absent.
+ * @param {string} opts.file           Path to the JSON file used in file mode.
+ * @param {(msg: string) => void} [opts.log]
+ * @param {object} [opts.client]       Injected pg client, for tests.
+ */
+export function createStore({ databaseUrl, file, log = () => {}, client }) {
+  return databaseUrl || client
+    ? postgresStore({ databaseUrl, log, client })
+    : fileStore({ file, log });
+}
+
+/* ────────────────────────────────────────────────────────────────── file */
+
+function fileStore({ file, log }) {
+  let timer = null;
+  let pending = null;
+
+  const flush = () => {
+    timer = null;
+    if (!pending) return;
+    const snapshot = pending;
+    pending = null;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(snapshot, null, 2));
+      fs.renameSync(tmp, file);              // rename is atomic, so no torn file
+    } catch (err) {
+      log(`[storage] could not write ${file}: ${err.message}`);
+    }
+  };
+
+  return {
+    kind: 'file',
+    describe: () => `file (${file})`,
+
+    async load() {
+      try {
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch {
+        return null;                         // first run, or an unreadable file
+      }
+    },
+
+    save(state) {
+      pending = state;
+      if (!timer) timer = setTimeout(flush, WRITE_DEBOUNCE_MS);
+    },
+
+    async flush() {
+      if (timer) clearTimeout(timer);
+      flush();
+    },
+
+    async close() {
+      await this.flush();
+    },
+  };
+}
+
+/* ──────────────────────────────────────────────────────────── postgres */
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS board (
+    id         integer PRIMARY KEY DEFAULT 1,
+    state      jsonb NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT board_is_a_single_row CHECK (id = 1)
+  );
+`;
+
+const UPSERT = `
+  INSERT INTO board (id, state, updated_at) VALUES (1, $1, now())
+  ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, updated_at = now();
+`;
+
+function postgresStore({ databaseUrl, log, client: injected }) {
+  let client = injected ?? null;
+  let ready = null;
+  let timer = null;
+  let pending = null;
+  let writing = false;
+
+  async function connect() {
+    if (client) return client;
+    const { default: pg } = await import('pg');
+    // Hosted Postgres (Neon, Supabase, Render) presents a publicly trusted
+    // certificate, so verification stays on. Set PGSSL_NO_VERIFY=1 only if a
+    // provider forces a private CA.
+    client = new pg.Client({
+      connectionString: databaseUrl,
+      ssl: process.env.PGSSL_NO_VERIFY === '1' ? { rejectUnauthorized: false } : true,
+    });
+    await client.connect();
+    return client;
+  }
+
+  async function init() {
+    const c = await connect();
+    await c.query(SCHEMA);
+    return c;
+  }
+
+  const ensure = () => (ready ??= init());
+
+  async function flush() {
+    timer = null;
+    if (!pending || writing) return;
+    const snapshot = pending;
+    pending = null;
+    writing = true;
+    try {
+      const c = await ensure();
+      await c.query(UPSERT, [JSON.stringify(snapshot)]);
+    } catch (err) {
+      log(`[storage] could not save the board: ${err.message}`);
+      // Put it back so the next tick retries rather than losing the change.
+      pending ??= snapshot;
+      if (!timer) timer = setTimeout(flush, 2000);
+    } finally {
+      writing = false;
+    }
+  }
+
+  return {
+    kind: 'postgres',
+    describe: () => {
+      // Never log the password.
+      try {
+        const u = new URL(databaseUrl ?? 'postgres://injected/');
+        return `postgres (${u.host}${u.pathname})`;
+      } catch {
+        return 'postgres';
+      }
+    },
+
+    async load() {
+      const c = await ensure();
+      const { rows } = await c.query('SELECT state FROM board WHERE id = 1');
+      return rows.length ? rows[0].state : null;
+    },
+
+    save(state) {
+      pending = state;
+      if (!timer) timer = setTimeout(flush, WRITE_DEBOUNCE_MS);
+    },
+
+    async flush() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      await flush();
+    },
+
+    async close() {
+      await this.flush();
+      if (client && !injected) await client.end();
+    },
+  };
+}

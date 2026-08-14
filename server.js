@@ -9,6 +9,7 @@ import { Server as SocketServer } from 'socket.io';
 
 import { FORMATIONS, DEFAULT_FORMATION, formationOf, POSITIONS } from './public/formations.js';
 import { TEAM_COLORS, isTeamColor } from './public/teams.js';
+import { createStore } from './storage.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, 'data');
@@ -92,11 +93,19 @@ function nextSaturday() {
   return d.toISOString().slice(0, 10);
 }
 
-let state = loadState();
+const store = createStore({
+  databaseUrl: process.env.DATABASE_URL,
+  file: STATE_FILE,
+  log: (msg) => console.error(msg),
+});
 
-function loadState() {
+// Top-level await: nothing should serve requests before the board is loaded.
+let state = hydrate(await store.load());
+
+/** Fold a saved board onto the current defaults, dropping anything unrecognised. */
+function hydrate(raw) {
   try {
-    const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    if (!raw) return defaultState();
     const base = defaultState();
     const merged = {
       ...base,
@@ -141,19 +150,14 @@ function normalisePlayer(p) {
   };
 }
 
-let saveTimer = null;
-function persist() {
-  if (saveTimer) return;
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    try {
-      const tmp = `${STATE_FILE}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
-      fs.renameSync(tmp, STATE_FILE);
-    } catch (err) {
-      console.error('[persist] failed:', err.message);
-    }
-  }, 400);
+const persist = () => store.save(state);
+
+// Give the last change a chance to land when the host shuts us down.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, async () => {
+    try { await store.close(); } catch { /* going away anyway */ }
+    process.exit(0);
+  });
 }
 
 function newId() {
@@ -567,5 +571,14 @@ server.listen(PORT, () => {
   console.log(`  Local:       http://localhost:${PORT}`);
   console.log(`  Access code: ${ACCESS_CODE}`);
   console.log(`  Capacity:    ${MAX_USERS} people at once`);
-  console.log(`${line}\n  Share the URL + access code in your group chat.\n`);
+  console.log(`  Board saved: ${store.describe()}`);
+  console.log(line);
+
+  // The one deployment mistake that silently loses everyone's session.
+  if (store.kind === 'postgres' && (!process.env.ACCESS_CODE || !process.env.SESSION_SECRET)) {
+    console.log('\n  ⚠ ACCESS_CODE / SESSION_SECRET are not set as environment variables.');
+    console.log('    On a host with an ephemeral disk they are regenerated on every');
+    console.log('    restart, which changes the access code and signs everyone out.');
+  }
+  console.log('\n  Share the URL + access code in your group chat.\n');
 });

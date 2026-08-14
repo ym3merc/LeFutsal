@@ -199,6 +199,19 @@ pitches to attach instead.
 PORT=8080 ACCESS_CODE=SUNDAY-BALL npm start
 ```
 
+## Keeping browsers up to date
+
+The page and its scripts are one ES module graph, so a browser must never pair an
+old `app.js` with a new `formations.js` — that throws while drawing and leaves an
+empty board. The server therefore hashes `public/` at boot into a short build id and
+stamps it onto every script URL, including the imports inside `app.js`. `index.html`
+itself is served `no-store`, so each visit picks up the current id and, with it, the
+current scripts. A deploy changes every URL, which no cache can serve from memory.
+
+The build a page loaded is shown at the bottom of the **⋯** menu next to the one the
+server is running, with a **Reload to update** button if they differ. If someone
+reports something odd, that line says whether they are on the current version.
+
 ## Deploying
 
 It's a plain Node server with no native dependencies. The one hard requirement is a host

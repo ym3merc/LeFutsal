@@ -51,6 +51,7 @@ let me = null;
 let socket = null;
 let sweepTimer = null;              // clears stale cursors and abandoned drags
 let selectedId = null;              // tap-to-select-then-tap-to-place
+let serverBuild = null;             // shown in the menu so a stale tab is obvious
 const remoteGrabs = new Map();      // uid -> { playerId, colour, name }
 const remoteCursors = new Map();
 
@@ -60,6 +61,7 @@ const playerById = (id) => state?.players.find((p) => p.id === id) || null;
 async function boot() {
   const res = await fetch('/api/session').then((r) => r.json());
   $('#gateMax').textContent = res.maxUsers ?? 16;
+  serverBuild = res.build ?? null;
   if (res.ok) {
     me = res.user;
     startApp();
@@ -248,10 +250,18 @@ function buildMenu(menu) {
   }
   items.push(['logout', 'Sign out', '']);
 
+  // The build this page loaded, next to the one the server is running. If they
+  // differ the tab is stale, which is worth being able to see rather than guess.
+  const pageBuild = document.querySelector('meta[name="build"]')?.content ?? 'unknown';
+  const stale = serverBuild && pageBuild !== serverBuild;
+
   menu.innerHTML = items.map(([act, label, hint, cls]) =>
     `<button class="menu-item${cls ? ` ${cls}` : ''}" data-menu="${act}">${esc(label)}` +
     (hint ? `<small>${esc(hint)}</small>` : '') + `</button>`).join('') +
-    (organiser ? '' : `<div class="menu-note">Locking and resetting need the organiser code.</div>`);
+    (organiser ? '' : `<div class="menu-note">Locking and resetting need the organiser code.</div>`) +
+    `<div class="menu-note">Version <code>${esc(pageBuild)}</code>` +
+    (stale ? ` — server has <code>${esc(serverBuild)}</code>. <button class="menu-reload" type="button"
+        onclick="location.reload(true)">Reload to update</button>` : ' · up to date') + `</div>`;
 }
 
 /* ══════════════════════════════════════════════════════════════ presence */

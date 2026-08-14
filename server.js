@@ -260,10 +260,51 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '64kb' }));
 
-// The browser must never mix a cached app.js with a freshly deployed
-// formations.js — they are one ES module graph, and a half-updated copy throws
-// while rendering and leaves an empty board. `no-cache` still allows storage,
-// it just forces a revalidation, so an unchanged file costs one 304.
+/**
+ * A short id for exactly this set of front-end files.
+ *
+ * The page and its scripts are one ES module graph: a browser holding an old
+ * app.js against a new formations.js throws while drawing and leaves an empty
+ * board. Revalidation headers alone did not settle it — a restored tab can go
+ * on using what it already had — so the script URL carries this id. A deploy
+ * changes the URL, which no cache can serve from memory.
+ */
+const BUILD = (() => {
+  const dir = path.join(__dirname, 'public');
+  const hash = crypto.createHash('sha256');
+  for (const name of fs.readdirSync(dir).sort()) {
+    hash.update(name).update(fs.readFileSync(path.join(dir, name)));
+  }
+  return hash.digest('hex').slice(0, 8);
+})();
+
+const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
+  .replace('src="app.js"', `src="app.js?v=${BUILD}"`)
+  .replace('href="styles.css"', `href="styles.css?v=${BUILD}"`)
+  .replace('</head>', `<meta name="build" content="${BUILD}"></head>`);
+
+// The page itself is never cached, so every visit picks up the current build id
+// and therefore the current scripts.
+for (const route of ['/', '/index.html']) {
+  app.get(route, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('html').send(INDEX_HTML);
+  });
+}
+
+// app.js pulls in the rest of the module graph by relative path, so those
+// specifiers are stamped with the same id. Without this, a fresh app.js could
+// still be paired with a stale formations.js — the exact mix that breaks it.
+const APP_JS = fs.readFileSync(path.join(__dirname, 'public', 'app.js'), 'utf8')
+  .replace(/from '\.\/([a-z]+)\.js'/g, `from './$1.js?v=${BUILD}'`);
+
+app.get('/app.js', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.type('js').send(APP_JS);
+});
+
+app.get('/api/build', (_req, res) => res.json({ build: BUILD }));
+
 app.use(express.static(path.join(__dirname, 'public'), {
   extensions: ['html'],
   setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
@@ -279,7 +320,7 @@ const publicUser = (u) => ({ id: u.u, name: u.n, color: u.c, role: u.r || 'colla
 
 app.get('/api/session', (req, res) => {
   const user = verify(parseCookies(req.headers.cookie)[COOKIE_NAME]);
-  res.json({ ok: !!user, user: user ? publicUser(user) : null, maxUsers: MAX_USERS });
+  res.json({ ok: !!user, user: user ? publicUser(user) : null, maxUsers: MAX_USERS, build: BUILD });
 });
 
 app.post('/api/login', (req, res) => {

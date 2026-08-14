@@ -627,3 +627,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .brand-ball { font-size: 20px; }
   .cursors { display: none; }
 }
+
+.menu-note code { color: var(--text-dim); font-size: 11px; }
+.menu-reload {
+  display: block; margin-top: 6px; background: var(--accent); color: var(--accent-ink);
+  border: 0; border-radius: 7px; padding: 6px 10px; font-weight: 700; cursor: pointer;
+  font-size: 12px; width: 100%;
+}

@@ -550,9 +550,24 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 @media (max-width: 820px) {
   :root { --card-w: 66px; }
-  .layout { grid-template-columns: 1fr; padding: 8px; gap: 8px; }
-  .squad { max-height: 40vh; }
-  .pitches, .pitches[data-view="both"] { grid-template-columns: minmax(0, 1fr); }
+
+  /* On a phone the board is taller than the screen, so let the page scroll
+     instead of squeezing everything into the viewport. The desktop layout
+     chains flex and grid children with min-height:0, which collapsed the
+     pitch to zero height here — it takes its height from its aspect ratio
+     and needs a parent that isn't fighting it for room. */
+  html, body { height: auto; }
+  .app { height: auto; min-height: 100%; }
+  .layout { display: block; padding: 8px; }
+  .panel { overflow: visible; margin-bottom: 8px; }
+  .squad { max-height: none; }
+  .pool { max-height: 38vh; }              /* a long squad must not bury the pitch */
+  .pitches-wrap { display: block; margin-bottom: 8px; }
+  .pitches, .pitches[data-view="both"] { display: block; overflow: visible; }
+  .team-card { margin-bottom: 10px; }
+  .balance { overflow: visible; }
+  .view-switch { margin: 0 auto 8px; }
+
   .topbar { padding: 8px 10px; }
   .ghost-input.title { width: 180px; font-size: 16px; }
   .brand-ball { font-size: 20px; }

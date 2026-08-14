@@ -100,7 +100,22 @@ const store = createStore({
 });
 
 // Top-level await: nothing should serve requests before the board is loaded.
-let state = hydrate(await store.load());
+// If storage is unreachable, say so plainly and stop — a half-started service
+// that cannot save anything is worse than a failed deploy you can read.
+let state;
+try {
+  state = hydrate(await store.load());
+} catch (err) {
+  console.error(`\n  Could not open the board from ${store.describe()}.\n`);
+  console.error(`  ${err.message}\n`);
+  if (store.kind === 'postgres') {
+    console.error('  Check DATABASE_URL: it should look like');
+    console.error('    postgresql://user:password@host/dbname?sslmode=require');
+    console.error('  and the database must accept connections from this host.');
+    console.error('  If the provider uses a private certificate authority, set PGSSL_NO_VERIFY=1.\n');
+  }
+  process.exit(1);
+}
 
 /** Fold a saved board onto the current defaults, dropping anything unrecognised. */
 function hydrate(raw) {

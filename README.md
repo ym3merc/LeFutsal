@@ -239,10 +239,32 @@ still shows as overlapping discs with a warning.
 | `ADMIN_CODE` | generated | The organiser code. Grants locking and resetting; keep it to yourself. **Set this explicitly on a host with an ephemeral disk**, or it is regenerated on every restart and the organiser code keeps changing. |
 | `DATABASE_URL` | *(unset)* | Postgres connection string. Set it and the board is kept there instead of `data/state.json` — which is what makes free hosting viable. |
 | `PGSSL_NO_VERIFY` | *(unset)* | Set to `1` only if a provider uses a private CA. |
+| `FOOTBALL_API_KEY` | *(unset)* | A [football-data.org](https://www.football-data.org/) token. Without one the live-scores card stays off; everything else is unaffected. |
 
 ```bash
 PORT=8080 ACCESS_CODE=SUNDAY-BALL npm start
 ```
+
+## The two cards in the Balance column
+
+Alongside the lineup, the Balance column carries what is going on in the wider
+game. Both are polled **once on the server** and pushed to everyone over the
+socket they are already on — sixteen tabs each asking for themselves would spend
+a free tier's daily allowance in a morning.
+
+**Premier League scores** — today's fixtures, refreshed every minute, in-play
+matches first. Needs `FOOTBALL_API_KEY`. The free tier allows ten calls a
+minute, so one a minute leaves plenty of head room.
+
+**Transfer buzz** — headlines from the Guardian's transfer feed, BBC Sport and
+Sky Sports, refreshed every ten minutes and ranked by how many of them are
+running the same name. A story every source has picked up is highlighted. Only
+the headline, the outlet and a link are kept: the writing belongs to whoever
+wrote it, and every headline links back to them.
+
+Neither can touch the team sheet. They hold no shared state, write nothing, and
+never throw — if a source is down or rate-limited, its card is simply not there
+and the board carries on. Polling stops entirely when nobody is connected.
 
 ## Keeping browsers up to date
 

@@ -105,6 +105,9 @@ function connect() {
   socket.on('welcome', (d) => { me = d.user; });
   socket.on('state', (s) => { state = s; safeRender(); });
   socket.on('presence', renderPresence);
+  // Kept out of `render`: the outside world arriving must never redraw the board
+  // under somebody mid-drag, and a bad feed must not be able to blank the sheet.
+  socket.on('feeds', (f) => { try { renderFeeds(f); } catch (err) { console.warn('[feeds]', err); } });
   socket.on('full', (d) => {
     // Tear the live wiring down first — this screen throws the app's DOM away, and
     // any handler still running would be reaching for elements that no longer exist.
@@ -1244,6 +1247,94 @@ function renderOutOfRole(a) {
     (far
       ? `<p class="oor-note">Highlighted rows are a change of role, not just a change of flank.</p>`
       : '');
+}
+
+/* ═══════════════════════════════════════════ football from the outside world */
+// Two cards in the Balance column: what is happening in the league right now,
+// and which transfer story the papers are all telling at once. Neither knows
+// anything about the team sheet, and neither can stop it working.
+
+const timeAgo = (ts) => {
+  if (!ts) return '';
+  const mins = Math.round((Date.now() - ts) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+};
+
+const LIVE_STATUS = new Set(['IN_PLAY', 'PAUSED', 'LIVE']);
+
+function renderFeeds(f = {}) {
+  renderScores(f.scores);
+  renderTransfers(f.transfers);
+}
+
+function renderScores(scores) {
+  const box = $('#feedScores');
+  if (!box) return;
+  // No token, nothing to say — the card stays away rather than nagging.
+  if (!scores?.enabled) { box.hidden = true; box.innerHTML = ''; return; }
+
+  const matches = scores.matches ?? [];
+  const live = matches.filter((m) => LIVE_STATUS.has(m.status));
+  const rest = matches.filter((m) => !LIVE_STATUS.has(m.status));
+  const shown = [...live, ...rest].slice(0, 8);
+
+  box.hidden = false;
+  if (!shown.length) {
+    box.innerHTML = `<div class="feed-head"><h3>Premier League</h3></div>` +
+      `<p class="feed-empty">${scores.error ? 'Scores are unavailable right now.' : 'No matches today.'}</p>`;
+    return;
+  }
+
+  box.innerHTML =
+    `<div class="feed-head"><h3>Premier League</h3>` +
+    (live.length ? `<span class="feed-live">● ${live.length} live</span>`
+                 : `<span class="feed-when">${esc(timeAgo(scores.fetchedAt))}</span>`) +
+    `</div>` +
+    shown.map((m) => {
+      const playing = LIVE_STATUS.has(m.status);
+      const done = m.status === 'FINISHED';
+      const score = (m.homeScore ?? null) === null
+        ? new Date(m.kickOff).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : `${m.homeScore}–${m.awayScore}`;
+      const note = playing ? (m.minute ? `${m.minute}'` : 'live') : done ? 'FT' : '';
+      return `<div class="score-row${playing ? ' playing' : ''}">
+        <span class="score-team">${esc(m.home)}</span>
+        <span class="score-mark">${esc(score)}</span>
+        <span class="score-team away">${esc(m.away)}</span>
+        <span class="score-note">${esc(note)}</span>
+      </div>`;
+    }).join('');
+}
+
+// Highlighted only when every source is running it. Two out of three is the
+// common case, and a card where every row is highlighted highlights nothing.
+const BUZZING = 3;
+
+function renderTransfers(transfers) {
+  const box = $('#feedTransfers');
+  if (!box) return;
+  const stories = transfers?.stories ?? [];
+  if (!stories.length) { box.hidden = true; box.innerHTML = ''; return; }
+
+  box.hidden = false;
+  box.innerHTML =
+    `<div class="feed-head"><h3>Transfer buzz</h3>` +
+    `<span class="feed-when">${esc(timeAgo(transfers.fetchedAt))}</span></div>` +
+    stories.map((s) => `
+      <a class="buzz${s.outlets >= BUZZING ? ' hot' : ''}" href="${esc(s.link)}" target="_blank" rel="noopener noreferrer">
+        <span class="buzz-title">${esc(s.title)}</span>
+        <span class="buzz-meta">
+          ${s.subject ? `<b>${esc(s.subject)}</b>` : ''}
+          <span class="buzz-src">${esc(s.source)}</span>
+          ${s.at ? `<span class="buzz-age">${esc(timeAgo(s.at))}</span>` : ''}
+          ${s.outlets > 1 ? `<span class="buzz-count">in ${s.outlets} papers</span>` : ''}
+        </span>
+      </a>`).join('') +
+    `<p class="feed-note">Headlines link out to the paper that wrote them.</p>`;
 }
 
 /* ═════════════════════════════════════════════════════════════════ musings */

@@ -452,6 +452,52 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .warn-item .ic { flex: none; }
 .warn-item strong { font-weight: 700; }
 
+/* ── football from the outside world */
+.feed { padding: 2px 12px 12px; }
+.feed-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 6px; }
+.feed-head h3 {
+  margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--text-dim);
+}
+.feed-when { font-size: 10.5px; color: var(--text-faint); }
+.feed-live {
+  font-size: 10.5px; font-weight: 800; color: #ff5c72; letter-spacing: .3px;
+  animation: livePulse 2.4s ease-in-out infinite;
+}
+@keyframes livePulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+.feed-empty, .feed-note { margin: 4px 0 0; font-size: 10.5px; color: var(--text-faint); line-height: 1.35; }
+
+/* one fixture: home, the score, away, and how far in it is */
+.score-row {
+  display: grid; grid-template-columns: 1fr auto 1fr 30px; align-items: center; gap: 6px;
+  padding: 5px 8px; border-radius: 8px; font-size: 12px; margin-bottom: 3px;
+  background: var(--panel-2);
+}
+.score-row.playing { background: rgba(255, 92, 114, .12); box-shadow: inset 0 0 0 1px rgba(255, 92, 114, .3); }
+.score-team { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.score-team.away { text-align: right; }
+.score-mark { font-weight: 800; font-variant-numeric: tabular-nums; }
+.score-note { font-size: 9.5px; color: var(--text-faint); text-align: right; font-weight: 700; }
+.score-row.playing .score-note { color: #ff8a99; }
+
+/* one transfer story */
+.buzz {
+  display: block; padding: 7px 9px; border-radius: 9px; margin-bottom: 4px;
+  background: var(--panel-2); border: 1px solid transparent;
+  text-decoration: none; color: inherit;
+}
+.buzz:hover { border-color: var(--line); background: #223052; }
+/* the ones several papers are running at once */
+.buzz.hot { border-color: rgba(55, 214, 122, .35); background: rgba(55, 214, 122, .08); }
+.buzz-title { display: block; font-size: 12px; font-weight: 600; line-height: 1.35; }
+.buzz-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 10px; }
+.buzz-meta b { color: var(--text); font-weight: 800; }
+.buzz-src { color: var(--text-faint); }
+.buzz-age { color: var(--text-faint); }
+.buzz-count {
+  color: var(--accent); font-weight: 700;
+  background: rgba(55, 214, 122, .12); border-radius: 999px; padding: 1px 6px;
+}
+
 /* ── who is not playing their own job */
 .out-of-role { padding: 2px 12px 12px; }
 .oor-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 6px; }

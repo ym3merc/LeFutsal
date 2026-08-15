@@ -27,5 +27,7 @@ services:
         generateValue: true
       - key: DATABASE_URL      # Neon/Supabase Postgres — this is what keeps the board
         sync: false
+      - key: FOOTBALL_API_KEY  # football-data.org token — live scores stay off without it
+        sync: false
       - key: MAX_USERS
         value: "16"

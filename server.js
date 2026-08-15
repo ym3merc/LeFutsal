@@ -10,6 +10,7 @@ import { Server as SocketServer } from 'socket.io';
 import { FORMATIONS, DEFAULT_FORMATION, formationOf, POSITIONS } from './public/formations.js';
 import { TEAM_COLORS, isTeamColor, colorName } from './public/teams.js';
 import { createStore } from './storage.js';
+import { createFeeds } from './feeds.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, 'data');
@@ -17,6 +18,9 @@ const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 
 const PORT = Number(process.env.PORT || 3000);
+// Live scores need a token from football-data.org. Without one the scores card
+// stays off and everything else carries on exactly as before.
+const FOOTBALL_API_KEY = String(process.env.FOOTBALL_API_KEY || '').trim();
 const MAX_USERS = Number(process.env.MAX_USERS || 16);
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const COOKIE_NAME = 'wfl_session';
@@ -775,6 +779,8 @@ io.on('connection', (socket) => {
   online.set(socket.id, user);
   socket.emit('welcome', { user: { id: user.uid, name: user.name, color: user.color, role: user.role }, max: MAX_USERS });
   socket.emit('state', state);
+  socket.emit('feeds', feeds.snapshot());
+  feeds.wake();                 // first one in gets the news fetched for them
   broadcastPresence();
 
   socket.on('op', (op, ack) => {
@@ -835,6 +841,19 @@ io.on('connection', (socket) => {
   });
 });
 
+/**
+ * Football from the outside world, kept at arm's length from the board.
+ *
+ * Polled once here and fanned out over the socket everyone is already on. The
+ * alternative — each of sixteen tabs asking for itself — would burn a free
+ * tier's daily allowance in a morning. Nothing it returns can reach the sheet.
+ */
+const feeds = createFeeds({
+  apiKey: FOOTBALL_API_KEY,
+  isWatched: () => online.size > 0,
+  onUpdate: () => io.emit('feeds', feeds.snapshot()),
+});
+
 server.listen(PORT, () => {
   const line = '─'.repeat(52);
   console.log(`\n${line}`);
@@ -852,5 +871,12 @@ server.listen(PORT, () => {
     console.log('    On a host with an ephemeral disk they are regenerated on every');
     console.log('    restart, which changes the access code and signs everyone out.');
   }
+  if (!FOOTBALL_API_KEY) {
+    console.log('  Live scores are off — set FOOTBALL_API_KEY to a football-data.org token.');
+  }
   console.log('\n  Share the URL + access code in your group chat.\n');
+
+  // After the board is serving, never before: the outside world is the least
+  // important thing here and must not hold up what people came for.
+  feeds.start();
 });

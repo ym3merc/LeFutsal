@@ -1767,7 +1767,12 @@ function downloadPng() {
   const LEGEND_H = 84;
   const benchRows = [top, bottom].filter((t) => t.bench.length).length;
   const FOOT_H = benchRows ? 16 + benchRows * 30 : 12;
-  const H = META_H + HEAD_H + PITCH_H + LEGEND_H + FOOT_H;
+
+  // The balance block wraps its text, so how tall it is can only be known by
+  // measuring — and the canvas needs its height before anything can be drawn on
+  // it. Measure on a scratch context first, then build the real one.
+  const balance = layoutBalance(scratchContext(), a, W - 32);
+  const H = META_H + HEAD_H + PITCH_H + LEGEND_H + balance.height + FOOT_H;
 
   const c = document.createElement('canvas');
   c.width = W * PNG_SCALE;
@@ -1809,7 +1814,8 @@ function downloadPng() {
   }
 
   drawLegend(g, 16, py + PITCH_H + 12, W - 32, LEGEND_H - 18, a);
-  drawBench(g, 16, py + PITCH_H + LEGEND_H, W - 32, [top, bottom]);
+  drawBalance(g, 16, py + PITCH_H + LEGEND_H, W - 32, balance);
+  drawBench(g, 16, py + PITCH_H + LEGEND_H + balance.height, W - 32, [top, bottom]);
 
   c.toBlob((blob) => {
     const url = URL.createObjectURL(blob);
@@ -1871,6 +1877,234 @@ function drawVersusBar(g, x, y, w, h, top, bottom) {
   g.font = '900 22px "Segoe UI", system-ui, sans-serif';
   g.textAlign = 'center';
   g.fillText('VS', cx, cy + 8);
+}
+
+/* ────────────────────────────────────────────── balance, for the group chat */
+// The sheet answers "who is playing"; this answers "are the sides fair" — the
+// same reading the Balance panel gives on screen, so nobody has to open the app
+// to see that one team is carrying three midfielders and the other one.
+
+const ROLE_COLOURS = {
+  goalkeeper: '#fbbf24', defender: '#60a5fa', midfielder: '#34d399', forward: '#f472b6',
+};
+
+/** A throwaway context, only ever used to measure text before the real canvas exists. */
+function scratchContext() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 1;
+  return c.getContext('2d');
+}
+
+/** Break a string into lines that fit, on word boundaries. */
+function wrapText(g, text, maxWidth) {
+  const lines = [];
+  let line = '';
+  for (const word of String(text).split(/\s+/).filter(Boolean)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && g.measureText(next).width > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/** Warnings carry markup for the page; the image wants the words on their own. */
+const plainText = (html) => String(html)
+  .replace(/<[^>]+>/g, '')
+  .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+  .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+  .replace(/\s+/g, ' ')
+  .trim();
+
+const BAL = {
+  pad: 14,          // inside a panel
+  gap: 12,          // between panels
+  head: 26,         // a panel's own heading
+  roleRow: 32,
+  oorRow: 34,
+  warnLine: 22,
+  musingLine: 22,
+  namesRow: 24,      // the two team names above their bars
+};
+
+/**
+ * Work out how tall each part of the balance block wants to be, and pre-wrap
+ * every piece of text, so drawing is a straight replay of these numbers.
+ */
+function layoutBalance(g, a, w) {
+  const inner = w - BAL.pad * 2;
+
+  // The heading and the two column names cannot share a line — "BALANCE" and
+  // the first team name ran into each other — so the names get one below it.
+  const roles = { height: BAL.head + BAL.namesRow + GROUPS.length * BAL.roleRow + BAL.pad * 2 };
+
+  const outOfRole = a.outOfRole;
+  const oor = {
+    rows: outOfRole,
+    height: outOfRole.length
+      ? BAL.head + 6 + outOfRole.length * BAL.oorRow + BAL.pad * 2
+      : 0,
+  };
+
+  g.font = '600 17px "Segoe UI", system-ui, sans-serif';
+  const warnings = a.warnings
+    .filter((x) => x.sev !== 'ok')
+    .map((x) => ({ ic: x.ic, lines: wrapText(g, plainText(x.text), inner - 34) }));
+  const warnHeight = warnings.length
+    ? BAL.head + 6 + warnings.reduce((n, x) => n + x.lines.length * BAL.warnLine + 12, 0) + BAL.pad * 2
+    : 0;
+
+  const musingText = $('#musingText')?.textContent?.trim() ?? '';
+  g.font = 'italic 400 17px "Segoe UI", system-ui, sans-serif';
+  const musing = musingText ? wrapText(g, musingText, inner) : [];
+  const musingHeight = musing.length ? BAL.head + 4 + musing.length * BAL.musingLine + BAL.pad * 2 : 0;
+
+  const parts = [roles.height, oor.height, warnHeight, musingHeight].filter(Boolean);
+  return {
+    teams: { A: a.teams.A, B: a.teams.B },
+    roles, oor,
+    warnings, warnHeight,
+    musing, musingHeight,
+    height: 12 + parts.reduce((n, h) => n + h, 0) + (parts.length - 1) * BAL.gap + 12,
+  };
+}
+
+function drawBalance(g, x, y, w, L) {
+  let cy = y + 12;
+  const panel = (h) => {
+    g.fillStyle = '#121b30';
+    roundRect(g, x, cy, w, h, 12);
+    g.fill();
+    g.strokeStyle = 'rgba(255,255,255,.10)';
+    g.lineWidth = 1.5;
+    g.stroke();
+  };
+  const heading = (text, chip, alert = true) => {
+    g.textAlign = 'left';
+    g.fillStyle = '#93a2c4';
+    g.font = '800 14px "Segoe UI", system-ui, sans-serif';
+    g.fillText(text, x + BAL.pad, cy + BAL.pad + 12);
+    if (chip == null) return;
+    g.textAlign = 'right';
+    g.fillStyle = alert ? '#ffc247' : '#6b7ba0';
+    g.font = '800 15px "Segoe UI", system-ui, sans-serif';
+    g.fillText(String(chip), x + w - BAL.pad, cy + BAL.pad + 12);
+  };
+
+  // ── how many of each role, side by side
+  panel(L.roles.height);
+  heading('BALANCE');
+  const colW = (w - BAL.pad * 2 - 56 - 16) / 2;
+  const colX = [x + BAL.pad + 56, x + BAL.pad + 56 + colW + 16];
+  g.font = '700 14px "Segoe UI", system-ui, sans-serif';
+  g.fillStyle = '#6b7ba0';
+  g.textAlign = 'left';
+  for (const [i, id] of ['A', 'B'].entries()) {
+    g.fillText(clip(g, L.teams[id].team.name.toUpperCase(), colW),
+      colX[i], cy + BAL.pad + BAL.head + 12);
+  }
+
+  let ry = cy + BAL.pad + BAL.head + BAL.namesRow;
+  for (const group of GROUPS) {
+    const counts = ['A', 'B'].map((id) => L.teams[id].groupCount[group]);
+    const most = Math.max(...counts, 1);
+    g.textAlign = 'left';
+    g.fillStyle = '#93a2c4';
+    g.font = '800 14px "Segoe UI", system-ui, sans-serif';
+    g.fillText(GROUP_ABBR[group], x + BAL.pad, ry + 16);
+
+    counts.forEach((count, i) => {
+      g.fillStyle = '#1c2841';
+      roundRect(g, colX[i], ry, colW, 22, 6);
+      g.fill();
+      if (count) {
+        g.fillStyle = ROLE_COLOURS[group];
+        roundRect(g, colX[i], ry, Math.max(22, (count / most) * colW), 22, 6);
+        g.fill();
+      }
+      // An uneven pair is the thing to notice, so it gets an outline.
+      if (Math.abs(counts[0] - counts[1]) >= 2) {
+        g.strokeStyle = '#ffc247';
+        g.lineWidth = 1.5;
+        roundRect(g, colX[i], ry, colW, 22, 6);
+        g.stroke();
+      }
+      g.textAlign = 'center';
+      g.fillStyle = count ? '#0b1220' : '#6b7ba0';
+      g.font = '800 13px "Segoe UI", system-ui, sans-serif';
+      g.fillText(String(count), colX[i] + Math.max(22, (count / most) * colW) / 2, ry + 16);
+    });
+    ry += BAL.roleRow;
+  }
+  cy += L.roles.height + BAL.gap;
+
+  // ── who is not playing their own job
+  if (L.oor.height) {
+    panel(L.oor.height);
+    heading('OUT OF POSITION', L.oor.rows.length, L.oor.rows.some((r) => r.far));
+    let oy = cy + BAL.pad + BAL.head + 6;
+    for (const r of L.oor.rows) {
+      if (r.far) {
+        g.fillStyle = 'rgba(255,194,71,.10)';
+        roundRect(g, x + BAL.pad, oy - 4, w - BAL.pad * 2, BAL.oorRow - 6, 7);
+        g.fill();
+        g.strokeStyle = 'rgba(255,194,71,.45)';
+        g.lineWidth = 1.5;
+        g.stroke();
+      }
+      g.textAlign = 'left';
+      g.fillStyle = '#e7edfb';
+      g.font = '700 16px "Segoe UI", system-ui, sans-serif';
+      g.fillText(clip(g, r.name, 260), x + BAL.pad + 10, oy + 15);
+
+      g.fillStyle = '#6b7ba0';
+      g.font = '600 14px "Segoe UI", system-ui, sans-serif';
+      g.fillText(r.teamName, x + BAL.pad + 290, oy + 15);
+
+      g.textAlign = 'right';
+      g.font = '800 15px "Segoe UI", system-ui, sans-serif';
+      g.fillStyle = r.far ? '#ffc247' : '#93a2c4';
+      g.fillText(`${r.own}  →  ${r.slot}`, x + w - BAL.pad - 10, oy + 15);
+      oy += BAL.oorRow;
+    }
+    cy += L.oor.height + BAL.gap;
+  }
+
+  // ── anything worth flagging before kick-off
+  if (L.warnHeight) {
+    panel(L.warnHeight);
+    heading('HEADS UP', L.warnings.length);
+    let wy = cy + BAL.pad + BAL.head + 6;
+    for (const item of L.warnings) {
+      g.textAlign = 'left';
+      g.font = '600 16px "Segoe UI", system-ui, sans-serif';
+      g.fillStyle = '#93a2c4';
+      g.fillText(item.ic, x + BAL.pad, wy + 15);
+      g.font = '600 17px "Segoe UI", system-ui, sans-serif';
+      g.fillStyle = '#dfe8ff';
+      for (const [i, line] of item.lines.entries()) {
+        g.fillText(line, x + BAL.pad + 34, wy + 15 + i * BAL.warnLine);
+      }
+      wy += item.lines.length * BAL.warnLine + 12;
+    }
+    cy += L.warnHeight + BAL.gap;
+  }
+
+  // ── one for the group chat
+  if (L.musingHeight) {
+    panel(L.musingHeight);
+    heading('MUSING');
+    g.textAlign = 'left';
+    g.font = 'italic 400 17px "Segoe UI", system-ui, sans-serif';
+    g.fillStyle = '#93a2c4';
+    for (const [i, line] of L.musing.entries()) {
+      g.fillText(line, x + BAL.pad, cy + BAL.pad + BAL.head + 4 + 15 + i * BAL.musingLine);
+    }
+  }
 }
 
 /** A team crest: a shield in the kit colour. */

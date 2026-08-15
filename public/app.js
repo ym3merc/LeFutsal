@@ -576,9 +576,9 @@ function poolItem(p) {
 //
 // Which is why the rows are inset from the ends of the grass in pixels rather
 // than percentages: the disc is a fixed size while the pitch is not.
-const DISC = 42;                      // the disc a player stands on
+const DISC = 48;                      // the disc a player stands on
 const ROW_INSET_TOP = DISC / 2 + 5;   // room above the topmost disc
-const COL_INSET = 44;
+const EDGE_PAD = 6;                   // grass left outside the outermost marker
 // A phone gets the pitch end-on, the way a portrait team sheet reads; anything
 // wide enough gets it side-on, both goals in view at once. Nothing but the
 // coordinate mapping changes between them — same markers, same drag handling —
@@ -610,12 +610,12 @@ function allPoints(a) {
 // A marker is a disc with a name plate hanging off it; two of them clash only
 // if they are close in BOTH directions at once. A clash marker carries a plate
 // per player and spreads its discs sideways, so it is both taller and wider.
-const MARKER_H = 66;        // one disc and its name plate
-const STACK_PLATE_H = 27;   // each further plate on a clash marker
+const MARKER_H = 78;        // one disc and its name plate
+const STACK_PLATE_H = 30;   // each further plate on a clash marker
 const STACK_TAG_H = 24;     // the "LD · clash" strip under one
 const STACK_EXTRA_W = 26;   // discs fanned out sideways
-const MIN_CARD = 52;
-const MAX_CARD = 88;
+const MIN_CARD = 60;
+const MAX_CARD = 116;
 
 const halfWidth = (p, cardW) => (p.players === 0
   ? DISC
@@ -644,14 +644,25 @@ const clearance = (p, q) => Math.max(markerHeight(p), markerHeight(q));
  */
 function fitPitch(node, a) {
   const points = allPoints(a);
-  const usableW = node.pitch.clientWidth - COL_INSET * 2;
-  if (usableW <= 0) return;
+  const pitchW = node.pitch.clientWidth;
+  if (pitchW <= 0) return;
 
   // The bottom row needs room for whatever hangs below its disc, and a clash
   // hangs a good deal further down than one player does.
   const insetBottom = Math.round(Math.max(...points.map(markerHeight)) - DISC / 2 + 6);
   node.pitch.style.setProperty('--inset-top', `${ROW_INSET_TOP}px`);
   node.pitch.style.setProperty('--inset-bottom', `${insetBottom}px`);
+
+  // How close to the touchline the widest-standing player gets. A fixed side
+  // inset had to assume the worst and gave away most of a phone's width to
+  // empty grass; this asks the formation instead.
+  const nearest = Math.min(...points.map((p) => Math.min(p.x, 100 - p.x)), 50) / 100;
+  const insetFor = (cardW) => {
+    const half = Math.max(...points.map((p) => halfWidth(p, cardW)));
+    const denom = 1 - 2 * nearest;
+    const need = denom > 0.01 ? (half + EDGE_PAD - nearest * pitchW) / denom : half + EDGE_PAD;
+    return Math.round(Math.max(EDGE_PAD, Math.min(need, pitchW / 4)));
+  };
 
   const pairs = [];
   for (let i = 0; i < points.length; i++) {
@@ -663,11 +674,15 @@ function fitPitch(node, a) {
 
   // Anything near enough side to side to touch has to clear the plates between
   // them, measured at the narrowest a marker is ever allowed to be.
+  const narrowSpan = pitchW - insetFor(MIN_CARD) * 2;
   let tallest = 0;
   for (const [p, q, dx, dy] of pairs) {
     if (dy <= 0.01) continue;
-    if ((dx / 100) * usableW >= halfWidth(p, MIN_CARD) + halfWidth(q, MIN_CARD)) continue;
-    tallest = Math.max(tallest, clearance(p, q) / (dy / 100));
+    if ((dx / 100) * narrowSpan >= halfWidth(p, MIN_CARD) + halfWidth(q, MIN_CARD)) continue;
+    // A hair more than they strictly need: landing exactly on the limit leaves
+    // the width pass below deciding the same pair overlaps, on a rounding error,
+    // and shrinking every marker on the pitch to compensate.
+    tallest = Math.max(tallest, (clearance(p, q) + 4) / (dy / 100));
   }
   const needed = tallest ? ROW_INSET_TOP + insetBottom + tallest : 0;
   node.pitch.style.minHeight = `${Math.round(Math.min(needed, 1500))}px`;
@@ -675,14 +690,63 @@ function fitPitch(node, a) {
   // Now the rows are settled, take the widest marker that still clears every
   // neighbour it shares a line with.
   const usableH = node.pitch.clientHeight - ROW_INSET_TOP - insetBottom;
-  const overlapsAt = (cardW) => pairs.some(([p, q, dx, dy]) =>
-    (dy / 100) * usableH < clearance(p, q)
-    && (dx / 100) * usableW < halfWidth(p, cardW) + halfWidth(q, cardW) + 4);
+  const overlapsAt = (cardW) => {
+    const span = pitchW - insetFor(cardW) * 2;
+    return pairs.some(([p, q, dx, dy]) =>
+      (dy / 100) * usableH < clearance(p, q)
+      && (dx / 100) * span < halfWidth(p, cardW) + halfWidth(q, cardW) + 4);
+  };
 
   let width = MAX_CARD;
   while (width > MIN_CARD && overlapsAt(width)) width -= 1;
   node.pitch.style.setProperty('--card-w', `${width}px`);
-  node.pitch.classList.toggle('tight', width < 66);
+  node.pitch.style.setProperty('--inset-x', `${insetFor(width)}px`);
+  node.pitch.classList.toggle('tight', width < 74);
+
+  redrawMarkings(node.pitch);
+}
+
+/**
+ * Shrink a name until it fits, rather than cutting it off.
+ *
+ * A marker is only as wide as the formation leaves room for, and a long name in
+ * a crowded formation ran past the end of its plate. "Bishwad…" is no use to
+ * anybody picking teams; a point smaller and spelled out is. Only the names
+ * that actually overflow are touched, so everyone else stays at full size.
+ */
+const NAME_SIZES = [13, 12, 11, 10, 9];
+function fitNames(pitch) {
+  for (const nm of pitch.querySelectorAll('.slot .nm')) {
+    nm.style.fontSize = '';
+    for (const size of NAME_SIZES) {
+      if (nm.scrollWidth <= nm.clientWidth + 1) break;
+      nm.style.fontSize = `${size}px`;
+    }
+  }
+}
+
+/**
+ * Redraw the pitch markings whenever the grass changes shape.
+ *
+ * Sixteen name plates need more room than a real pitch's proportions leave, so
+ * the grass ends up longer than 105 by 68. Stretching one drawing to fit turned
+ * the centre circle into an egg and the penalty areas into letterboxes, which
+ * is what made the pitch look pulled about. Instead the markings are drawn to
+ * whatever shape the grass actually is, sized off its WIDTH: circles stay
+ * circular and the boxes keep their proportions, and the extra length simply
+ * shows up as more room in midfield, the way a long pitch really would.
+ */
+function redrawMarkings(pitch) {
+  const w = pitch.clientWidth;
+  const h = pitch.clientHeight;
+  if (!w || !h) return;
+  const ratio = pitchView === 'horizontal' ? w / h : h / w;
+  if (Math.abs((Number(pitch.dataset.ratio) || 0) - ratio) < 0.01) return;
+  pitch.dataset.ratio = String(ratio);
+  const svg = pitch.querySelector('svg.markings');
+  const markup = pitchMarkings(pitchView, ratio);
+  if (svg) svg.outerHTML = markup;
+  else pitch.insertAdjacentHTML('afterbegin', markup);
 }
 
 /**
@@ -725,7 +789,7 @@ function renderPitches(a) {
  * circle was and nothing hanging below it drags them off the mark.
  */
 function positionOnPitch(node, at) {
-  node.style.left = `calc(${COL_INSET}px + ${at.x / 100} * (100% - ${COL_INSET * 2}px))`;
+  node.style.left = `calc(var(--inset-x) + ${at.x / 100} * (100% - 2 * var(--inset-x)))`;
   node.style.top =
     `calc(var(--inset-top) + ${at.y / 100} * (100% - var(--inset-top) - var(--inset-bottom)))`;
 }
@@ -744,18 +808,34 @@ function buildMatchCard() {
     swatch.addEventListener('click', (e) => { e.stopPropagation(); openColorPicker(id, swatch); });
 
     const text = el('div', 'match-side-text');
+    // The name gets the top line to itself. Sharing it with the head-count chip
+    // cost it the room it needed, and a clipped team name is the one thing in
+    // this header that must never happen.
     const top = el('div', 'match-side-top');
     const name = el('span', 'match-team-name');
-    const count = el('span', 'team-count');
-    top.append(name, count);
+    top.append(name);
 
+    // Grouped by side size rather than repeating it in every label: closed, the
+    // control then reads just "3-3-1", which is all that need sit under a team
+    // name on a phone. The size is one line down, on the head-count chip.
     const formation = el('select', 'formation-sel');
     formation.setAttribute('aria-label', 'Formation');
-    formation.innerHTML = Object.entries(FORMATIONS)
-      .map(([key, f]) => `<option value="${key}">${f.sideLabel} · ${f.name}</option>`).join('');
+    const bySide = new Map();
+    for (const [key, f] of Object.entries(FORMATIONS)) {
+      if (!bySide.has(f.sideLabel)) bySide.set(f.sideLabel, []);
+      bySide.get(f.sideLabel).push([key, f]);
+    }
+    formation.innerHTML = [...bySide].map(([side, list]) =>
+      `<optgroup label="${esc(side)}">` +
+      list.map(([key, f]) => `<option value="${key}">${esc(f.name)}</option>`).join('') +
+      `</optgroup>`).join('');
     formation.addEventListener('change', () => send({ type: 'team:set', team: id, formation: formation.value }));
 
-    text.append(top, formation);
+    const sub = el('div', 'match-side-sub');
+    const count = el('span', 'team-count');
+    sub.append(formation, count);
+
+    text.append(top, sub);
     side.append(swatch, text);
     head.appendChild(side);
     sides[id] = { side, swatch, name, count, formation };
@@ -814,53 +894,76 @@ function renderLegend(node, a) {
  * quarter turn. One set of markings for both orientations means the two views
  * can never drift apart, and the same numbers drive `drawFullPitch` in the PNG.
  */
-function pitchMarkings(view = pitchView) {
+function pitchMarkings(view = pitchView, ratio = 104 / 68) {
+  const W = 100;                       // touchline to touchline
+  const L = Math.max(W * 1.2, W * ratio);   // goal line to goal line
+  const u = (n) => +(W * n).toFixed(2);     // everything is sized off the width
+
+  const m = u(0.035);                  // grass outside the boundary
+  const px = m;
+  const py = m;
+  const pw = W - m * 2;
+  const ph = L - m * 2;
+  const cx = W / 2;
+  const cy = L / 2;
+
+  const circle = u(0.135);
+  const boxW = u(0.60);
+  const boxD = u(0.24);
+  const sixW = u(0.27);
+  const sixD = u(0.08);
+  const spot = u(0.16);
+  const corner = u(0.04);
+
+  const end = (goalY, dir) => {
+    const boxEdge = goalY + dir * boxD;
+    const spotY = goalY + dir * spot;
+    // the D, drawn only where it reaches past the penalty area
+    const dx = Math.sqrt(Math.max(0, circle * circle - (boxEdge - spotY) ** 2));
+    return `
+      <rect x="${cx - boxW / 2}" y="${dir > 0 ? goalY : goalY - boxD}" width="${boxW}" height="${boxD}" />
+      <rect x="${cx - sixW / 2}" y="${dir > 0 ? goalY : goalY - sixD}" width="${sixW}" height="${sixD}" />
+      <circle cx="${cx}" cy="${spotY}" r="${u(0.007)}" fill="var(--pitch-line)" stroke="none" />
+      <path d="M${(cx - dx).toFixed(2)} ${boxEdge.toFixed(2)}
+               A ${circle} ${circle} 0 0 ${dir > 0 ? 0 : 1} ${(cx + dx).toFixed(2)} ${boxEdge.toFixed(2)}" />
+      <path d="M${px} ${(goalY + dir * corner).toFixed(2)}
+               A ${corner} ${corner} 0 0 ${dir > 0 ? 0 : 1} ${(px + corner).toFixed(2)} ${goalY}" />
+      <path d="M${(px + pw - corner).toFixed(2)} ${goalY}
+               A ${corner} ${corner} 0 0 ${dir > 0 ? 0 : 1} ${(px + pw).toFixed(2)} ${(goalY + dir * corner).toFixed(2)}" />`;
+  };
+
   const wide = view === 'horizontal';
+  // (x, y) → (y, W − x): the near end, where team A defends, becomes the left.
   const box = wide
-    // (x, y) → (y, 68 − x): the near end of the portrait pitch, where team A
-    // defends, becomes the left end of the landscape one.
-    ? { viewBox: '0 0 104 68', transform: 'translate(0 68) rotate(-90)' }
-    : { viewBox: '0 0 68 104', transform: '' };
+    ? { viewBox: `0 0 ${L} ${W}`, transform: `translate(0 ${W}) rotate(-90)` }
+    : { viewBox: `0 0 ${W} ${L}`, transform: '' };
 
   return `<svg class="markings" viewBox="${box.viewBox}" preserveAspectRatio="none" aria-hidden="true">
     <g transform="${box.transform}">
-      <g fill="none" stroke="var(--pitch-line)" stroke-width=".35" stroke-linejoin="round">
-        <rect x="2.6" y="2.6" width="62.8" height="98.8" rx=".6" />
-        <line x1="2.6" y1="52" x2="65.4" y2="52" />
-        <circle cx="34" cy="52" r="8.5" />
-        <circle cx="34" cy="52" r=".6" fill="var(--pitch-line)" stroke="none" />
-
-        <rect x="15.8" y="2.6" width="36.4" height="14.3" />
-        <rect x="25.2" y="2.6" width="17.6" height="5.4" />
-        <circle cx="34" cy="12.3" r=".55" fill="var(--pitch-line)" stroke="none" />
-        <path d="M26.85 16.9 A 8.5 8.5 0 0 0 41.15 16.9" />
-
-        <rect x="15.8" y="87.1" width="36.4" height="14.3" />
-        <rect x="25.2" y="96" width="17.6" height="5.4" />
-        <circle cx="34" cy="91.7" r=".55" fill="var(--pitch-line)" stroke="none" />
-        <path d="M26.85 87.1 A 8.5 8.5 0 0 1 41.15 87.1" />
-
-        <path d="M2.6 5.6 A 3 3 0 0 0 5.6 2.6" />
-        <path d="M62.4 2.6 A 3 3 0 0 0 65.4 5.6" />
-        <path d="M2.6 98.4 A 3 3 0 0 1 5.6 101.4" />
-        <path d="M65.4 98.4 A 3 3 0 0 0 62.4 101.4" />
+      <g fill="none" stroke="var(--pitch-line)" stroke-width="${u(0.005)}" stroke-linejoin="round">
+        <rect x="${px}" y="${py}" width="${pw}" height="${ph}" />
+        <line x1="${px}" y1="${cy}" x2="${px + pw}" y2="${cy}" />
+        <circle cx="${cx}" cy="${cy}" r="${circle}" />
+        <circle cx="${cx}" cy="${cy}" r="${u(0.008)}" fill="var(--pitch-line)" stroke="none" />
+        ${end(py, 1)}
+        ${end(py + ph, -1)}
       </g>
-      ${goalMarkings(2.6, -1)}
-      ${goalMarkings(101.4, 1)}
+      ${goalMarkings(py, -1, W)}
+      ${goalMarkings(py + ph, 1, W)}
     </g>
   </svg>`;
 }
 
 /** One goal behind the line at `lineY`, netting first and posts over the top. */
-function goalMarkings(lineY, dir) {
-  const w = 14.8;
-  const depth = 1.8;
-  const left = 34 - w / 2;
+function goalMarkings(lineY, dir, W = 100) {
+  const w = W * 0.13;
+  const depth = W * 0.028;
+  const left = W / 2 - w / 2;
   const top = dir < 0 ? lineY - depth : lineY;
   const mesh = [];
   for (let i = 1; i < 12; i++) {
     const x = (left + (w / 12) * i).toFixed(2);
-    mesh.push(`M${x} ${top} V${(top + depth).toFixed(2)}`);
+    mesh.push(`M${x} ${top.toFixed(2)} V${(top + depth).toFixed(2)}`);
   }
   for (let i = 1; i < 3; i++) {
     const y = (top + (depth / 3) * i).toFixed(2);
@@ -868,10 +971,11 @@ function goalMarkings(lineY, dir) {
   }
   const back = dir < 0 ? top : top + depth;
   return `<g aria-hidden="true">
-    <rect x="${left}" y="${top}" width="${w}" height="${depth}" fill="rgba(255,255,255,.12)" />
-    <path d="${mesh.join(' ')}" fill="none" stroke="rgba(255,255,255,.6)" stroke-width=".12" />
-    <path d="M${left} ${lineY} V${back} H${left + w} V${lineY}"
-          fill="none" stroke="#fff" stroke-width=".4" stroke-linejoin="round" />
+    <rect x="${left.toFixed(2)}" y="${top.toFixed(2)}" width="${w.toFixed(2)}" height="${depth.toFixed(2)}"
+          fill="rgba(255,255,255,.12)" />
+    <path d="${mesh.join(' ')}" fill="none" stroke="rgba(255,255,255,.6)" stroke-width="${(W * 0.0016).toFixed(3)}" />
+    <path d="M${left.toFixed(2)} ${lineY.toFixed(2)} V${back.toFixed(2)} H${(left + w).toFixed(2)} V${lineY.toFixed(2)}"
+          fill="none" stroke="#fff" stroke-width="${(W * 0.006).toFixed(3)}" stroke-linejoin="round" />
   </g>`;
 }
 
@@ -964,6 +1068,7 @@ function updateMatchCard(node, a) {
     }
   }
 
+  fitNames(node.pitch);
   renderLegend(node, a);
 
   // ── benches, one per side
@@ -1492,10 +1597,11 @@ function spotUnder(pitchEl, at) {
     return Number.isFinite(v) ? v : fallback;
   };
   const insetBottom = px('--inset-bottom', 62);
-  const spanX = r.width - COL_INSET * 2;
+  const insetX = px('--inset-x', 20);
+  const spanX = r.width - insetX * 2;
   const spanY = r.height - ROW_INSET_TOP - insetBottom;
   if (spanX <= 0 || spanY <= 0) return { team, slot: null };
-  const x = ((at.clientX - r.left - COL_INSET) / spanX) * 100;
+  const x = ((at.clientX - r.left - insetX) / spanX) * 100;
   const y = ((at.clientY - r.top - ROW_INSET_TOP) / spanY) * 100;
 
   let best = null;
@@ -1902,12 +2008,12 @@ function drawFullPitch(g, x, y, w, h) {
   g.fillStyle = turf;
   g.fillRect(x, y, w, h);
 
-  // Stripes run the width of the pitch, the way a mower crosses it.
-  const bands = 12;
-  const bandW = w / bands;
+  // Stripes lie across the pitch, touchline to touchline, the way a mower goes.
+  const bands = 16;
+  const bandH = h / bands;
   for (let i = 0; i < bands; i++) {
     g.fillStyle = i % 2 ? 'rgba(255, 255, 255, .075)' : 'rgba(0, 40, 12, .075)';
-    g.fillRect(x + bandW * i, y, bandW + 0.5, h);
+    g.fillRect(x, y + bandH * i, w, bandH + 0.5);
   }
 
   g.fillStyle = grassPattern(g);

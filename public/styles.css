@@ -265,10 +265,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background:
     var(--turf-texture),
     radial-gradient(125% 90% at 50% 50%, rgba(0, 0, 0, 0) 32%, rgba(0, 28, 9, .34) 100%),
-    repeating-linear-gradient(90deg,
-      rgba(0, 40, 12, .075) 0 4.166%, rgba(255, 255, 255, .075) 4.166% 8.333%),
+    var(--turf-stripes),
     linear-gradient(160deg, var(--pitch-1) 0%, var(--pitch-2) 55%, #2f8b43 100%);
   overflow: hidden;
+}
+/* A mower crosses the pitch from touchline to touchline, so the bands lie at
+   right angles to the goal-to-goal axis — across the page when the pitch is
+   end-on, down it when the pitch is side-on. */
+.pitch[data-view="vertical"] {
+  --turf-stripes: repeating-linear-gradient(180deg,
+    rgba(0, 40, 12, .075) 0 3.125%, rgba(255, 255, 255, .075) 3.125% 6.25%);
+}
+.pitch[data-view="horizontal"] {
+  --turf-stripes: repeating-linear-gradient(90deg,
+    rgba(0, 40, 12, .075) 0 4.166%, rgba(255, 255, 255, .075) 4.166% 8.333%);
 }
 .pitch svg.markings { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
@@ -371,7 +381,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   box-shadow: 0 2px 5px rgba(0, 0, 0, .3);
 }
 .slot.stack .plate .nm {
-  font-size: 11px; font-weight: 700; color: #3a2600; line-height: 1.2;
+  font-size: 12.5px; font-weight: 700; color: #3a2600; line-height: 1.25;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px;
 }
 .slot.stack .plate:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
@@ -394,12 +404,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: var(--warn); color: #3a2600; font-size: 11px; font-weight: 800;
   display: grid; place-items: center; line-height: 1;
 }
+/* Kept clear of the badge, and only shown for the marker in hand: sixteen of
+   these on screen at once buried the very labels they sit beside. */
 .slot .x {
-  position: absolute; top: -7px; left: -7px; width: 17px; height: 17px; border-radius: 50%;
-  background: rgba(10, 18, 32, .85); color: #fff; border: 0; cursor: pointer;
-  font-size: 11px; line-height: 1; display: grid; place-items: center; opacity: 0; padding: 0;
+  position: absolute; top: -6px; right: -8px; width: 19px; height: 19px; border-radius: 50%;
+  background: rgba(10, 18, 32, .9); color: #fff; border: 1px solid rgba(255, 255, 255, .35);
+  cursor: pointer; font-size: 11px; line-height: 1; display: grid; place-items: center;
+  opacity: 0; padding: 0; pointer-events: none;
 }
-.slot:hover .x { opacity: 1; }
+.slot:hover .x, .slot.selected .x, .slot:focus-within .x { opacity: 1; pointer-events: auto; }
 .grabbed-by { position: absolute; inset: -4px; border-radius: 12px; border: 2px solid; pointer-events: none; }
 .grabbed-by b {
   position: absolute; top: -17px; left: 50%; transform: translateX(-50%);
@@ -629,8 +642,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* Touch devices have no hover, so never hide a control behind one. */
 @media (pointer: coarse) {
-  .pool-item .x, .slot .x { opacity: 1; }
-  .slot .x, .pool-item .x { min-width: 24px; min-height: 24px; }
+  .pool-item .x { opacity: 1; }
+  /* No hover to fall back on, so it appears on the player you have picked up. */
+  .slot.selected .x { opacity: 1; pointer-events: auto; }
+  .slot .x, .pool-item .x { min-width: 26px; min-height: 26px; }
   .team-swatch { width: 30px; height: 30px; }
   .kit-swatch { width: 44px; height: 44px; }
 }
@@ -642,11 +657,21 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ══════════════════════════════════════════════════════════════ responsive */
 /* A side-on pitch wants the width more than the balance panel wants a column
-   of its own, so the panel only keeps one on a genuinely wide screen. */
+   of its own, so the panel only keeps one on a genuinely wide screen.
+   Once the panel sits below, it and the pitch are two rows sharing one screen's
+   height — and the panel, being full of text, took most of it and left the
+   pitch in a letterbox. Below this width the page scrolls instead, so the pitch
+   is drawn at the size it asked for. */
 @media (max-width: 1500px) {
-  .layout { grid-template-columns: 220px minmax(0, 1fr); }
+  html, body { height: auto; }
+  .app { height: auto; min-height: 100%; }
+  .layout { grid-template-columns: 220px minmax(0, 1fr); min-height: 0; }
   .balance { grid-column: 1 / -1; }
   .balance .activity { display: none; }
+  .panel, .balance { overflow: visible; }
+  .squad { max-height: none; }
+  .pool { max-height: 40vh; }
+  .pitches-wrap, .pitches { min-height: 0; overflow: visible; }
 }
 @media (max-width: 820px) {
   :root { --card-w: 66px; }
@@ -672,6 +697,18 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .ghost-input.title { width: 180px; font-size: 16px; }
   .brand-ball { font-size: 20px; }
   .cursors { display: none; }
+
+  /* A phone has no room for a full-size header, and the first thing to suffer
+     was the one part that has to be readable: the team names. */
+  .match-head { padding: 8px 10px; gap: 6px; }
+  .match-head .team-swatch { width: 26px; height: 29px; }
+  .match-side { gap: 7px; }
+  .match-team-name { font-size: 14.5px; letter-spacing: .3px; }
+  .match-head .formation-sel { font-size: 11px; }
+  .match-vs { min-width: 50px; height: 30px; font-size: 11px; letter-spacing: 1px; }
+  .match-status { padding: 6px 10px 8px; font-size: 11.5px; }
+  .match-legend { padding: 8px; gap: 6px; }
+  .legend-group { padding: 6px 9px; gap: 8px; }
 }
 
 .menu-note code { color: var(--text-dim); font-size: 11px; }
@@ -713,7 +750,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .match-side-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .match-side-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .match-side.side-B .match-side-top { flex-direction: row-reverse; }
-.match-side.side-B .formation-sel { align-self: flex-end; text-align: right; }
+.match-side-sub { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.match-side.side-B .match-side-sub { flex-direction: row-reverse; }
+.match-side.side-B .formation-sel { text-align: right; }
 .match-team-name {
   font-weight: 800; font-size: 17px; letter-spacing: .6px; text-transform: uppercase;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -726,7 +765,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .match-head .team-swatch:hover { transform: translateY(-1px); }
 /* the formation reads as a caption, but is still the control that changes it */
 .match-head .formation-sel {
-  background: none; border: 0; padding: 0; max-width: 150px;
+  background: none; border: 0; padding: 0; max-width: 100%; width: 100%; min-width: 0;
   color: var(--text-dim); font-size: 12px; font-weight: 600; letter-spacing: .4px; cursor: pointer;
 }
 .match-head .formation-sel:hover { color: var(--text); }
@@ -798,8 +837,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .pitch.combined .slot.stack { width: calc(var(--card-w, 74px) + 26px); }
 /* The disc every player stands on, and the half of it markers are lifted by so
    that a filled spot lands exactly where the dashed one was. */
-.pitch.combined { --disc-half: 21px; }
-.pitch.combined .anchor-ghost { width: 42px; height: 42px; }
+.pitch.combined { --disc-half: 24px; }
+.pitch.combined .anchor-ghost { width: 48px; height: 48px; }
 
 .benches { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); }
 .benches .bench { border-top: 0; background: var(--panel); min-height: 62px; }
@@ -809,9 +848,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* Every disc is the same size and block-level, on a clash marker as much as on
    a single player: left inline, the svg picks up a line-height's worth of space
    underneath it and the disc drifts below the spot it is meant to sit on. */
-.pitch.combined .shirt-box { width: 42px; height: 42px; border-radius: 50%; }
+.pitch.combined .shirt-box { width: 48px; height: 48px; border-radius: 50%; }
 .pitch.combined .shirt-box svg,
-.pitch.combined .stack-shirt svg { width: 42px; height: 42px; display: block; }
+.pitch.combined .stack-shirt svg { width: 48px; height: 48px; display: block; }
 .pitch.combined .anchor-ghost span { font-size: 10px; }
 .pitch.combined .stack-shirt { margin-left: -18px; }
 
@@ -819,13 +858,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* the name plate: a pill that sits under the disc and overlaps it slightly,
    so a marker reads as one object rather than a badge above a label */
 .pitch.combined .slot .plate {
-  margin-top: -7px; border-radius: 999px; padding: 3px 8px;
+  margin-top: -8px; border-radius: 999px; padding: 4px 10px;
   background: linear-gradient(180deg, #ffffff 0%, #e8edf6 100%);
   box-shadow: 0 3px 7px rgba(0, 0, 0, .45); width: auto; max-width: 100%;
 }
-.pitch.combined .slot .plate .nm { font-size: 11px; line-height: 1.2; font-weight: 700; }
-.pitch.combined .slot .plate .ps { font-size: 8.5px; letter-spacing: .4px; line-height: 1.1; }
-.pitch.combined.tight .slot .plate { padding: 2px 6px; }
-.pitch.combined.tight .slot .plate .nm { font-size: 9.5px; }
+.pitch.combined .slot .plate .nm { font-size: 13px; line-height: 1.25; font-weight: 700; }
+.pitch.combined .slot .plate .ps { font-size: 10.5px; letter-spacing: .3px; line-height: 1.2; font-weight: 700; }
+.pitch.combined.tight .slot .plate { padding: 3px 7px; }
+.pitch.combined.tight .slot .plate .nm { font-size: 11.5px; }
+.pitch.combined.tight .slot .plate .ps { font-size: 9.5px; }
 .pitch.combined .slot.stack .plate { margin-top: 0; border-radius: 6px; }
 .pitch.combined .shirt-box { filter: drop-shadow(0 3px 5px rgba(0, 0, 0, .5)); }

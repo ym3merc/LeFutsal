@@ -4,7 +4,7 @@
 
 import {
   FORMATIONS, formationOf, POSITIONS, anchorCounts, layoutTeam, missingPositions,
-  groupOf, familyOf, FAMILY_LABEL, DEFAULT_FORMATION, combinedPoint, numberSpots,
+  groupOf, familyOf, FAMILY_LABEL, DEFAULT_FORMATION, combinedPoint, numberSpots, displayRows,
 } from '../public/formations.js';
 
 const results = [];
@@ -251,6 +251,66 @@ ok('the default view is the portrait one',
     if (lay(f, odd).reduce((n, s) => n + s.players.length, 0) !== odd.length) allKept = false;
   }
   ok('every player survives even when all are placed on one spot', allKept);
+}
+
+/* ── the lines a team sheet is drawn on ───────────────────────────── */
+// Real depth crowds the keeper against the defence; a printed sheet spaces its
+// lines evenly. The display mapping must do the second without disturbing the
+// first, which is what decides who stands where.
+{
+  let ordered = true;
+  let spread = true;
+  let inHalf = true;
+  let worst = 100;
+
+  for (const [key, f] of Object.entries(FORMATIONS)) {
+    const rows = displayRows(f);
+
+    // A line nearer its own goal must still be drawn nearer its own goal.
+    const byDepth = [...new Set(f.anchors.map((an) => an.y))].sort((m, n) => n - m);
+    for (let i = 1; i < byDepth.length; i++) {
+      if (rows.get(byDepth[i]) >= rows.get(byDepth[i - 1])) ordered = false;
+    }
+
+    const pts = f.anchors.map((an) => combinedPoint({ ...an, dy: rows.get(an.y) }, true));
+    for (const pt of pts) {
+      if (pt.y < 0 || pt.y > 50) inHalf = false;      // never past the halfway line
+    }
+
+    // The closest two lines that share a column, which is what sets how tall
+    // the pitch has to be. Evening the lines out must not make it worse.
+    const gapIn = (list) => {
+      let g = 100;
+      for (let i = 0; i < list.length; i++) {
+        for (let j = i + 1; j < list.length; j++) {
+          if (Math.abs(list[i].x - list[j].x) > 12) continue;
+          const d = Math.abs(list[i].y - list[j].y);
+          if (d > 0.5) g = Math.min(g, d);
+        }
+      }
+      return g;
+    };
+    const before = gapIn(f.anchors.map((an) => combinedPoint(an, true)));
+    const after = gapIn(pts);
+    worst = Math.min(worst, after);
+    // 3-5-2 staggers its midfield either side of the tolerance, so allow a hair.
+    if (after < before - 1.5) spread = false;
+  }
+
+  ok('the lines stay in depth order', ordered);
+  ok('no line is drawn past the halfway line', inHalf);
+  ok('evening the lines out never crowds them further', spread);
+  ok('the closest two lines still leave room', worst > 8, `${worst.toFixed(1)}% apart`);
+
+  // A formation with one line must still land somewhere sensible.
+  const single = displayRows({ anchors: [{ pos: 'GK', x: 50, y: 90 }] });
+  ok('a formation with a single line is still placed', single.get(90) > 0 && single.get(90) < 100);
+
+  // The transform is display only: the position model is untouched.
+  const spots = lay(formationOf('8:3-3-1'), ['GK', 'LD', 'CB', 'RD', 'LM', 'CM', 'RM', 'ST']
+    .map((c, i) => player(`Row-${i}`, c)));
+  ok('every spot carries a line to be drawn on', spots.every((s) => typeof s.dy === 'number'));
+  ok('the true depth is still there to work from', spots.every((s) => typeof s.y === 'number'));
 }
 
 const failed = results.filter((r) => !r).length;

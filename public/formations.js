@@ -153,6 +153,45 @@ export function anchorCounts(formation) {
   return counts;
 }
 
+// Where a team sheet puts its lines, as opposed to where they stand in a match.
+//
+// Real depth crowds the near end: a keeper is six yards out and the defence
+// twenty-five, so on a shared pitch those two lines end up almost touching
+// while midfield and attack have room to spare. Printed team sheets do not do
+// this — they space the lines evenly, and that is what makes them readable.
+//
+// So the lines are spread evenly between the goal and the halfway line for
+// DISPLAY only. Nothing about the model changes: `y` still says where a
+// position really plays and still drives which slot a player claims; `dy` is
+// only where the line is drawn.
+const GOAL_ROW = 92;    // the keeper's line
+const FRONT_ROW = 14;   // the furthest forward line
+const ROW_TOLERANCE = 4;
+
+export function displayRows(formation) {
+  const ys = [...new Set(formation.anchors.map((a) => a.y))].sort((m, n) => n - m);
+
+  // Anchors a few points apart are one line drawn with a slight stagger, and
+  // must stay one line — pulling them apart would invent a row that is not
+  // there and squeeze all the others.
+  const lines = [];
+  for (const y of ys) {
+    const last = lines[lines.length - 1];
+    if (last && last[0] - y <= ROW_TOLERANCE) last.push(y);
+    else lines.push([y]);
+  }
+
+  const rows = new Map();
+  const step = lines.length > 1 ? (GOAL_ROW - FRONT_ROW) / (lines.length - 1) : 0;
+  lines.forEach((line, i) => {
+    const base = lines.length > 1 ? GOAL_ROW - step * i : (GOAL_ROW + FRONT_ROW) / 2;
+    // Keep a stagger inside a line, just a gentler one.
+    const mid = (Math.max(...line) + Math.min(...line)) / 2;
+    for (const y of line) rows.set(y, base + (y - mid) / 2);
+  });
+  return rows;
+}
+
 const distanceTo = (anchor, position) => {
   const home = POSITIONS[position]?.home ?? { x: 50, y: 50 };
   return Math.hypot(anchor.x - home.x, anchor.y - home.y);
@@ -173,9 +212,11 @@ const distanceTo = (anchor, position) => {
  * than it can field, which is the imbalance the app exists to surface.
  */
 export function layoutTeam(formation, players) {
+  const rows = displayRows(formation);
   const slots = formation.anchors.map((anchor, index) => ({
     ...anchor,
     index,
+    dy: rows.get(anchor.y) ?? anchor.y,
     family: familyOf(anchor.pos),
     group: groupOf(anchor.pos),
     players: [],
@@ -256,14 +297,17 @@ export function layoutTeam(formation, players) {
  * three always agree.
  */
 export function combinedPoint(spot, onTop, orientation = 'vertical') {
+  // `dy` is the line this spot is drawn on — evenly spaced, so the sheet reads
+  // cleanly. Anything without one (a bare anchor in a test) uses its true depth.
+  const y = spot.dy ?? spot.y;
   if (orientation === 'horizontal') {
     return onTop
-      ? { x: (100 - spot.y) / 2, y: spot.x }          // left half, attacking right
-      : { x: 50 + spot.y / 2, y: 100 - spot.x };      // right half, attacking left
+      ? { x: (100 - y) / 2, y: spot.x }               // left half, attacking right
+      : { x: 50 + y / 2, y: 100 - spot.x };           // right half, attacking left
   }
   return onTop
-    ? { x: 100 - spot.x, y: (100 - spot.y) / 2 }      // top half, attacking down
-    : { x: spot.x, y: 50 + spot.y / 2 };              // bottom half, attacking up
+    ? { x: 100 - spot.x, y: (100 - y) / 2 }           // top half, attacking down
+    : { x: spot.x, y: 50 + y / 2 };                   // bottom half, attacking up
 }
 
 /**

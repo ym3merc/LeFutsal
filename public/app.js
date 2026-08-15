@@ -291,6 +291,7 @@ function analyse() {
     teams: {},
     warnings: [],
     conflictIds: new Set(),
+    outOfRole: [],
     unassigned: state.players.filter((p) => !p.team),
   };
 
@@ -313,8 +314,29 @@ function analyse() {
     const groupCount = Object.fromEntries(GROUPS.map((g) => [g, 0]));
     for (const p of playing) groupCount[groupOf(p.position)] += 1;
 
+    // Who is standing somewhere that is not the job they play.
+    //
+    // Judged by family, not by the position code: a left back in the left
+    // defender slot is the same job under two names, and calling that out would
+    // bury the ones that matter. A different family is worth a note; a
+    // different GROUP — a midfielder at centre back — is worth a warning,
+    // because that is someone being asked to do something else entirely.
+    const outOfRole = [];
+    for (const s of spots) {
+      for (const p of s.players) {
+        if (familyOf(p.position) === s.family) continue;
+        outOfRole.push({
+          id: p.id, name: p.name, team: id, teamName: team.name,
+          slot: s.pos, own: p.position,
+          far: groupOf(p.position) !== groupOf(s.pos),
+        });
+      }
+    }
+    out.outOfRole.push(...outOfRole);
+
     out.teams[id] = {
       id, team, formation, squad, playing, bench, spots, emptySlots, conflicts, missing, groupCount,
+      outOfRole,
       free: formation.size - playing.length,
       balanced: conflicts.length === 0 && missing.length === 0 && playing.length === formation.size,
     };
@@ -385,6 +407,21 @@ function analyse() {
       `<strong>${esc(more.team.name)}</strong>; <strong>${esc(less.team.name)}</strong> ` +
       `${Math.min(ca, cb) === 0 ? 'has none' : `has ${Math.min(ca, cb)}`}. ` +
       `<em>Move one across to even it up.</em>`);
+  }
+
+  // 2b — somebody playing a job that is not theirs.
+  // Only when the group differs as well: a striker at left forward is still a
+  // forward and the pitch already shows it in brackets, but a midfielder at
+  // centre back is a decision somebody should have made on purpose.
+  for (const t of [A, B]) {
+    const far = t.outOfRole.filter((r) => r.far);
+    if (!far.length) continue;
+    const who = far
+      .map((r) => `<strong>${esc(r.name)}</strong> (${esc(r.own)}) at ${esc(labelOf(r.slot))}`)
+      .join(', ');
+    W('med', '🔀',
+      `<strong>${esc(t.team.name)}</strong> ${far.length === 1 ? 'has 1 player' : `has ${far.length} players`} ` +
+      `out of position — ${who}. <em>Fine if it is deliberate; the pitch shows what they normally play in brackets.</em>`);
   }
 
   // 3 — a position in the formation nobody is covering
@@ -1069,6 +1106,39 @@ function renderBalance(a) {
       `<span class="bar"><i class="role-${g}" style="width:${(cb / max) * 100}%"></i><span>${cb}</span></span>`;
     table.appendChild(row);
   }
+
+  renderOutOfRole(a);
+}
+
+/**
+ * Who is not playing their own job, listed plainly.
+ *
+ * The pitch says this in brackets under each name, but only one player at a
+ * time and only if you are looking at them. Someone checking whether the sides
+ * are fair wants the whole list at once — and wants to see that four of the
+ * eight changes are on one team, which a marker never tells you.
+ */
+function renderOutOfRole(a) {
+  const box = $('#outOfRole');
+  if (!box) return;
+  const rows = a.outOfRole;
+  box.hidden = !rows.length;
+  if (!rows.length) { box.innerHTML = ''; return; }
+
+  const far = rows.filter((r) => r.far).length;
+  box.innerHTML =
+    `<div class="oor-head"><h3>Out of position</h3>` +
+    `<span class="chip${far ? ' alert' : ''}">${rows.length}</span></div>` +
+    rows.map((r) => `
+      <div class="oor-row${r.far ? ' far' : ''}" data-player="${r.id}" tabindex="0"
+           title="${esc(r.name)} plays ${esc(labelOf(r.own))} — standing at ${esc(labelOf(r.slot))} for ${esc(r.teamName)}">
+        <span class="oor-name">${esc(r.name)}</span>
+        <span class="oor-move"><b>${esc(r.own)}</b><i>→</i><b>${esc(r.slot)}</b></span>
+        <span class="oor-team">${esc(r.teamName)}</span>
+      </div>`).join('') +
+    (far
+      ? `<p class="oor-note">Highlighted rows are a change of role, not just a change of flank.</p>`
+      : '');
 }
 
 /* ═════════════════════════════════════════════════════════════════ musings */

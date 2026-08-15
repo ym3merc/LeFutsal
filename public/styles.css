@@ -439,6 +439,27 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .warn-item .ic { flex: none; }
 .warn-item strong { font-weight: 700; }
 
+/* ── who is not playing their own job */
+.out-of-role { padding: 2px 12px 12px; }
+.oor-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 6px; }
+.oor-head h3 {
+  margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--text-dim);
+}
+.oor-row {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center;
+  padding: 6px 8px; border-radius: 8px; font-size: 12px;
+  background: var(--panel-2); border: 1px solid transparent; margin-bottom: 4px; cursor: default;
+}
+/* a change of role, not just of flank — worth catching the eye */
+.oor-row.far { border-color: rgba(255, 194, 71, .40); background: rgba(255, 194, 71, .09); }
+.oor-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oor-move { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-dim); }
+.oor-move b { font-weight: 800; color: var(--text); }
+.oor-row.far .oor-move b:last-child { color: var(--warn); }
+.oor-move i { font-style: normal; color: var(--text-faint); }
+.oor-team { grid-column: 1 / -1; font-size: 10.5px; color: var(--text-faint); }
+.oor-note { margin: 6px 0 0; font-size: 10.5px; color: var(--text-faint); line-height: 1.35; }
+
 .role-table { padding: 4px 12px 12px; }
 .role-row { display: grid; grid-template-columns: 42px 1fr 1fr; align-items: center; gap: 6px; padding: 5px 0; font-size: 12.5px; }
 .role-row.head { color: var(--text-faint); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; font-weight: 700; }

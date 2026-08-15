@@ -159,14 +159,15 @@ const distanceTo = (anchor, position) => {
 };
 
 /**
- * Work out where each player stands, from the position they play — nobody is
- * positioned by hand.
+ * Work out where each player stands.
  *
- * Each player claims a slot by walking down a preference order: the slot with
- * their exact position, then one in the same family (a left back will take the
- * left defender slot), then anywhere in the same group, then the nearest slot
- * going spare. Whoever cannot claim a slot of their own is overflow, and gets
- * stacked on the closest slot in their family.
+ * A player dropped onto a spot is put there, full stop: `placed` is the slot
+ * somebody chose for them by hand, and a choice made by hand outranks anything
+ * worked out from a position. Everyone else claims a slot by walking down a
+ * preference order: the slot with their exact position, then one in the same
+ * family (a left back will take the left defender slot), then anywhere in the
+ * same group, then the nearest slot going spare. Whoever cannot claim a slot of
+ * their own is overflow, and gets stacked on the closest slot in their family.
  *
  * That overflow IS the warning: it means the side is carrying more of a role
  * than it can field, which is the imbalance the app exists to surface.
@@ -184,6 +185,18 @@ export function layoutTeam(formation, players) {
   // whatever sequence the players were added in.
   let pending = [...players].sort((a, b) =>
     a.position.localeCompare(b.position) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+
+  // Hand placements, before anything is worked out. A formation may hold two
+  // slots of one position, so a free one is taken first and players only pile
+  // up once they have all gone — dropping two players on the same spot when
+  // there is only one of it is a clash, and showing it is the point.
+  const unplaced = [];
+  for (const p of pending) {
+    const mine = slots.filter((s) => s.pos === p.placed);
+    if (!mine.length) { unplaced.push(p); continue; }
+    (mine.find((s) => !s.players.length) ?? mine[0]).players.push(p);
+  }
+  pending = unplaced;
 
   // Which roles this formation actually has a place for.
   const familiesOnPitch = new Set(slots.map((s) => s.family));

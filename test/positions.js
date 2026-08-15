@@ -202,6 +202,57 @@ ok('the default view is the portrait one',
   ok('every formation numbers the same squad cleanly', stable);
 }
 
+/* ── placing a player by hand ──────────────────────────────────────────── */
+// Dropping somebody on a spot must stand them there whatever they are down as,
+// and the position they are down as has to survive it, because that is what
+// gets printed in brackets beside the slot they are filling.
+{
+  const at = (spots, pos) => spots.find((s) => s.pos === pos);
+  const eightThreeThreeOne = formationOf('8:3-3-1');
+  const squad = ['GK', 'LD', 'CB', 'RD', 'LM', 'CM', 'RM', 'ST'].map((c) => player(`Own-${c}`, c));
+  const striker = squad.find((p) => p.position === 'ST');
+
+  striker.placed = 'CB';
+  const spots = lay(eightThreeThreeOne, squad);
+  ok('a placed player stands where they were put', at(spots, 'CB').players.some((p) => p.id === striker.id));
+  ok('being placed does not change the position they play', striker.position === 'ST');
+  ok('the player they displaced is still on the pitch',
+    spots.reduce((n, s) => n + s.players.length, 0) === squad.length);
+
+  // The centre back who would have had that slot has to go somewhere, and the
+  // sheet has to say so: both are on CB, which is the clash worth seeing.
+  ok('two players on one spot show up as a clash', at(spots, 'CB').players.length === 2);
+
+  // A formation with two of a position takes two placements without stacking.
+  const eleven = formationOf('11:4-4-2');
+  const backs = [player('BackA', 'CB'), player('BackB', 'CB')];
+  backs[0].placed = 'CB';
+  backs[1].placed = 'CB';
+  const twoCbs = lay(eleven, backs).filter((s) => s.pos === 'CB');
+  ok('a formation with two of a slot takes two placements',
+    twoCbs.length === 2 && twoCbs.every((s) => s.players.length === 1));
+
+  // Placing into a slot this formation does not have must not lose anybody.
+  const lost = player('Nomad', 'CM');
+  lost.placed = 'LWB';
+  const fallback = lay(eightThreeThreeOne, [lost]);
+  ok('a placement the formation cannot honour falls back to the position',
+    fallback.reduce((n, s) => n + s.players.length, 0) === 1);
+
+  // Clearing the placement hands them back to the automatic layout.
+  striker.placed = null;
+  ok('clearing a placement returns them to their own position',
+    at(lay(eightThreeThreeOne, squad), 'CB').players.length === 1);
+
+  // Nobody may be dropped, in any formation, however they were placed.
+  let allKept = true;
+  for (const [, f] of Object.entries(FORMATIONS)) {
+    const odd = squad.map((p) => ({ ...p, placed: 'GK' }));   // everyone on one spot
+    if (lay(f, odd).reduce((n, s) => n + s.players.length, 0) !== odd.length) allKept = false;
+  }
+  ok('every player survives even when all are placed on one spot', allKept);
+}
+
 const failed = results.filter((r) => !r).length;
 console.log(`\n${results.length - failed}/${results.length} checks passed`);
 process.exit(failed ? 1 : 0);

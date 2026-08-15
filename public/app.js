@@ -301,7 +301,8 @@ function analyse() {
     const playing = squad.filter((p) => !p.benched);
     const bench = squad.filter((p) => p.benched);
 
-    // Where everyone stands, derived from the position they play.
+    // Where everyone stands: by hand where somebody dropped them, otherwise
+    // derived from the position they play.
     const { spots, empty } = layoutTeam(formation, playing);
     const conflicts = spots.filter((s) => s.players.length > 1);
     for (const c of conflicts) for (const p of c.players) out.conflictIds.add(p.id);
@@ -897,6 +898,7 @@ function updateMatchCard(node, a) {
     }
     for (const spot of t.spots) {
       const marker = spotNode(t, spot, numbers);
+      marker.dataset.anchor = spot.pos;      // so a drag can aim at a taken spot
       positionOnPitch(marker, combinedPoint(spot, onTop, pitchView));
       node.pitch.appendChild(marker);
     }
@@ -987,11 +989,14 @@ function spotNode(t, spot, numbers) {
         ${discSVG(t.team.color, group, numbers.get(p.id) ?? '')}</span>`)
     .join('');
 
+  // Each plate carries the position that player is down as, because in a clash
+  // that is the thing worth reading: it says which of the two is out of place,
+  // and so which one to move.
   const plates = spot.players.map((p) => `
     <div class="plate${selectedId === p.id ? ' selected' : ''}" data-player="${p.id}" tabindex="0"
          title="${esc(p.name)} — ${esc(positionAria(p, spot))}"
          aria-label="${esc(p.name)}, ${esc(positionAria(p, spot))}, ${esc(t.team.name)}, position clash.">
-      <div class="nm">${esc(p.name)}</div>
+      <div class="nm">${esc(p.name)}<span class="ps-own">(${esc(p.position)})</span></div>
     </div>`).join('');
 
   node.innerHTML = `
@@ -1126,14 +1131,26 @@ function openCtxMenu(playerId, x, y) {
   if (p.team && !p.benched) items.push(['bench', 'Send to bench']);
   if (p.team && p.benched) items.push(['play', 'Bring on']);
   if (p.team) items.push(['pool', 'Back to squad list']);
+  // Standing somewhere that is not their own position is deliberate, but it
+  // should take one click to undo.
+  const standing = p.team && !p.benched;
+  if (standing && p.placed && p.placed !== p.position) {
+    items.push(['ownPos', `Back to ${p.position} · their own position`]);
+  }
   items.push(['remove', 'Remove from game']);
 
-  // Changing the position moves them on the pitch, so it belongs here too.
-  const positions = `<div class="ctx-sub">Plays</div><div class="pos-grid">` +
-    POSITION_CODES.map((c) => `<button class="pos-chip role-${groupOf(c)}${c === p.position ? ' current' : ''}"
+  // On the pitch this grid moves them; off it there is nowhere to move them to,
+  // so it sets the position they are down as instead.
+  const marked = standing ? (p.placed ?? '') : p.position;
+  const positions =
+    `<div class="ctx-sub">${standing ? 'Stand at' : 'Plays'}</div><div class="pos-grid">` +
+    POSITION_CODES.map((c) => `<button class="pos-chip role-${groupOf(c)}${c === marked ? ' current' : ''}"
         data-pos="${c}" title="${esc(POSITIONS[c].label)}">${c}</button>`).join('') + `</div>`;
 
-  menu.innerHTML = `<div class="ctx-head">${esc(p.name)} · ${esc(labelOf(p.position))}</div>` +
+  const head = p.placed && p.placed !== p.position
+    ? `${p.name} · ${labelOf(p.placed)} (plays ${p.position})`
+    : `${p.name} · ${labelOf(p.position)}`;
+  menu.innerHTML = `<div class="ctx-head">${esc(head)}</div>` +
     items.map(([act, label]) =>
       `<button class="ctx-item${act === 'remove' ? ' danger' : ''}" data-act="${act}">${esc(label)}</button>`).join('') +
     positions;
@@ -1148,7 +1165,9 @@ function openCtxMenu(playerId, x, y) {
     if (pos) {
       e.stopPropagation();
       closeCtxMenu();
-      send({ type: 'player:position', id: p.id, position: pos });
+      send(p.team && !p.benched
+        ? { type: 'player:assign', id: p.id, team: p.team, slot: pos }
+        : { type: 'player:position', id: p.id, position: pos });
       return;
     }
     const act = e.target.closest('[data-act]')?.dataset.act;
@@ -1160,6 +1179,7 @@ function openCtxMenu(playerId, x, y) {
     if (act === 'bench') send({ type: 'player:assign', id: p.id, team: p.team, benched: true });
     if (act === 'play') send({ type: 'player:assign', id: p.id, team: p.team });
     if (act === 'pool') send({ type: 'player:assign', id: p.id, team: null });
+    if (act === 'ownPos') send({ type: 'player:assign', id: p.id, team: p.team });
     if (act === 'remove') removePlayer(p);
   };
 }
@@ -1245,14 +1265,18 @@ function installDragEngine() {
     target.classList.add('drop-hot');
 
     if (target.dataset.drop === 'pitch') {
-      // Which half you are over is the side they join; their position decides
-      // where they stand, so highlight that slot rather than a drop point.
-      const team = halfUnder(target, e);
-      tag.textContent = `→ ${state.teams[team].name}`;
+      // Say where they will land before the pointer is let go: the side from
+      // the half, the spot from where it is nearest, and their own position in
+      // brackets when it is not the one they are about to fill.
+      const { team, slot } = spotUnder(target, e);
+      const own = drag.player.position;
+      tag.textContent = slot
+        ? `→ ${slot}${slot === own ? '' : ` (${own})`}`
+        : `→ ${state.teams[team].name}`;
       target.classList.add(team === 'A' ? 'aim-a' : 'aim-b');
-      target.querySelector(
-        `.anchor-ghost[data-team="${team}"][data-anchor="${drag.player.position}"]`,
-      )?.classList.add('anchor-target');
+      for (const n of target.querySelectorAll(
+        `.anchor-ghost[data-team="${team}"][data-anchor="${slot}"], .slot[data-team="${team}"][data-anchor="${slot}"]`,
+      )) n.classList.add('anchor-target');
     } else {
       tag.textContent = target.dataset.drop === 'bench' ? '→ Bench' : '→ Squad';
     }
@@ -1345,9 +1369,8 @@ function installDragEngine() {
 }
 
 /**
- * Where a player is dropped decides their side, never their spot. Both teams
- * share one pitch, so the half you release over is the side they join — the top
- * and bottom of a portrait pitch, the left and right of a landscape one.
+ * Which half of the shared pitch a point falls in — the top and bottom of a
+ * portrait pitch, the left and right of a landscape one.
  */
 function halfUnder(pitchEl, at) {
   const r = pitchEl.getBoundingClientRect();
@@ -1357,11 +1380,43 @@ function halfUnder(pitchEl, at) {
   return Number.isFinite(along) && along > middle ? 'B' : 'A';
 }
 
+/**
+ * The spot a player would land on: the side from the half, and the position
+ * from the nearest place that side's formation has to put somebody.
+ *
+ * Dropping is how a lineup gets built in a hurry, so it has to settle both at
+ * once — asking for the side and then the position would be two steps where
+ * there should be none. The point is read back through the same insets the
+ * markers are drawn with, so what lands is what was aimed at.
+ */
+function spotUnder(pitchEl, at) {
+  const team = halfUnder(pitchEl, at);
+  const r = pitchEl.getBoundingClientRect();
+  if (!Number.isFinite(at?.clientX) || !Number.isFinite(at?.clientY)) return { team, slot: null };
+
+  const spanX = r.width - COL_INSET * 2;
+  const spanY = r.height - ROW_INSET_TOP - ROW_INSET_BOTTOM;
+  if (spanX <= 0 || spanY <= 0) return { team, slot: null };
+  const x = ((at.clientX - r.left - COL_INSET) / spanX) * 100;
+  const y = ((at.clientY - r.top - ROW_INSET_TOP) / spanY) * 100;
+
+  let best = null;
+  for (const anchor of formationOf(state.teams[team].formation).anchors) {
+    const pt = combinedPoint(anchor, team === 'A', pitchView);
+    const d = Math.hypot(pt.x - x, pt.y - y);
+    if (!best || d < best.d) best = { d, slot: anchor.pos };
+  }
+  return { team, slot: best?.slot ?? null };
+}
+
 function dropOn(playerId, target, at) {
   const kind = target.dataset.drop;
   if (kind === 'pool') return send({ type: 'player:assign', id: playerId, team: null });
   if (kind === 'bench') return send({ type: 'player:assign', id: playerId, team: target.dataset.team, benched: true });
-  if (kind === 'pitch') return send({ type: 'player:assign', id: playerId, team: halfUnder(target, at) });
+  if (kind === 'pitch') {
+    const { team, slot } = spotUnder(target, at);
+    return send({ type: 'player:assign', id: playerId, team, slot });
+  }
 }
 
 /** Two players are worth trading only if they are not already in the same place. */
@@ -1929,14 +1984,17 @@ function drawPlayerSpot(g, entry, px, py, pw, ph) {
   let ny = cy + R + 10;
   for (const [i, p] of spot.players.entries()) {
     const nameText = p.name.toUpperCase();
+    // The slot they are filling, with the position they are down as beside it
+    // whenever the two differ — the same reading as the board.
+    const posText = p.position === spot.pos ? spot.pos : `${spot.pos} (${p.position})`;
     g.font = '800 21px "Segoe UI", system-ui, sans-serif';
     const nameW = g.measureText(nameText).width;
     g.font = '700 16px "Segoe UI", system-ui, sans-serif';
-    const posW = g.measureText(spot.pos).width;
+    const posW = g.measureText(posText).width;
 
     const padX = 16;
     const gapX = 9;
-    const boxW = Math.min(nameW + posW + gapX + padX * 2, pw * 0.30);
+    const boxW = Math.min(nameW + posW + gapX + padX * 2, pw * 0.34);
     const boxH = 34;
 
     // A light pill, as on the board: dark text on white outreads white on grass.
@@ -1968,7 +2026,7 @@ function drawPlayerSpot(g, entry, px, py, pw, ph) {
     g.fillText(shownName, startX, ny + 23);
     g.font = '700 16px "Segoe UI", system-ui, sans-serif';
     g.fillStyle = clash ? '#8a5c00' : '#5b678a';
-    g.fillText(spot.pos, startX + shownW + gapX, ny + 23);
+    g.fillText(posText, startX + shownW + gapX, ny + 23);
 
     ny += boxH + 5;
     void i;

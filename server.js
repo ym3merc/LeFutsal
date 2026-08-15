@@ -196,7 +196,11 @@ function normalisePlayer(p) {
   return {
     id: String(p.id || newId()),
     name: p.name.slice(0, 40),
+    // `position` is what they play — the one they were signed up under, shown
+    // in brackets once they stand somewhere else. `placed` is the slot somebody
+    // dropped them into, and is null until anyone does.
     position,
+    placed: POSITIONS[p.placed] ? p.placed : null,
     team: p.team === 'A' || p.team === 'B' ? p.team : null,
     benched: p.benched === true,
     revision: Number.isInteger(p.revision) ? p.revision : 1,
@@ -445,6 +449,7 @@ const OPS = {
       id: newId(),
       name,
       position: op.position,
+      placed: null,
       team: null,
       benched: false,
       revision: 1,
@@ -482,7 +487,14 @@ const OPS = {
     return { log: `renamed ${was} to ${name}` };
   },
 
-  /** Change the position someone plays; the pitch redraws itself around it. */
+  /**
+   * Change the position someone plays — the one they are down as, which is what
+   * shows in brackets when they are standing anywhere else.
+   *
+   * A player waiting in the squad has nowhere to be standing, so the pitch just
+   * redraws around the change. One already on it keeps the spot they were put
+   * in: moving them is what `player:assign` with a slot is for.
+   */
   'player:position'(op) {
     const p = findPlayer(op.id);
     if (!p) throw new Error('That player is gone.');
@@ -513,7 +525,8 @@ const OPS = {
     const b = findPlayer(op.b);
     if (!a || !b) throw new Error('That player is gone.');
     if (a.id === b.id) throw new Error('Pick two different players.');
-    if (a.team === b.team && a.benched === b.benched && a.position === b.position) {
+    if (a.team === b.team && a.benched === b.benched
+        && a.position === b.position && a.placed === b.placed) {
       throw new Error(`${a.name} and ${b.name} are already in the same place.`);
     }
 
@@ -524,6 +537,7 @@ const OPS = {
     [a.team, b.team] = [b.team, a.team];
     [a.benched, b.benched] = [b.benched, a.benched];
     [a.position, b.position] = [b.position, a.position];
+    [a.placed, b.placed] = [b.placed, a.placed];
     a.revision += 1;
     b.revision += 1;
 
@@ -535,8 +549,12 @@ const OPS = {
   },
 
   /**
-   * Put a player on a side, on the bench, or back in the squad list. Where they
-   * stand on the pitch is not part of this — that follows from their position.
+   * Put a player on a side, on the bench, or back in the squad list.
+   *
+   * `slot` is where on the pitch they were dropped. Supplying it stands them
+   * there whatever position they signed up as; leaving it out hands them back
+   * to the layout, which works their spot out from the position they play. Off
+   * the pitch there is no slot to hold, so the bench and the squad list clear it.
    */
   'player:assign'(op) {
     const p = findPlayer(op.id);
@@ -546,6 +564,7 @@ const OPS = {
     if (!team) {
       p.team = null;
       p.benched = false;
+      p.placed = null;
       p.revision += 1;
       return { log: `sent ${p.name} back to the squad` };
     }
@@ -558,13 +577,19 @@ const OPS = {
         throw new Error(`${state.teams[team].name} already has ${formation.size} players.`);
       }
     }
+    if (op.slot != null && !POSITIONS[op.slot]) throw new Error('Unknown position.');
+
     p.team = team;
     p.benched = benched;
+    p.placed = benched ? null : (op.slot ?? null);
     p.revision += 1;
+
+    const side = state.teams[team].name;
+    if (benched) return { log: `benched ${p.name} for ${side}` };
     return {
-      log: benched
-        ? `benched ${p.name} for ${state.teams[team].name}`
-        : `put ${p.name} in ${state.teams[team].name}`,
+      log: p.placed && p.placed !== p.position
+        ? `put ${p.name} in ${side} at ${p.placed} (plays ${p.position})`
+        : `put ${p.name} in ${side}${p.placed ? ` at ${p.placed}` : ''}`,
     };
   },
 
@@ -650,7 +675,7 @@ const OPS = {
       throw new Error(everyone ? 'There is nobody to sort.' : 'Everyone already has a team.');
     }
 
-    if (everyone) for (const p of state.players) { p.team = null; p.benched = false; }
+    if (everyone) for (const p of state.players) { p.team = null; p.benched = false; p.placed = null; }
 
     const size = {
       A: formationOf(state.teams.A.formation).size,
@@ -676,12 +701,14 @@ const OPS = {
         if (target) {
           p.team = target;
           p.benched = false;
+          p.placed = null;
         } else {
           // Both sides are full; the rest are substitutes for the smaller bench.
           const benchA = state.players.filter((x) => x.team === 'A' && x.benched).length;
           const benchB = state.players.filter((x) => x.team === 'B' && x.benched).length;
           p.team = benchA <= benchB ? 'A' : 'B';
           p.benched = true;
+          p.placed = null;
         }
         p.revision += 1;
       }
@@ -694,6 +721,7 @@ const OPS = {
     for (const p of state.players) {
       p.team = null;
       p.benched = false;
+      p.placed = null;
       p.revision += 1;
     }
     return { log: 'cleared both sides' };

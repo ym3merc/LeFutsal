@@ -187,6 +187,28 @@ try {
   const samePlace = await send(0, { type: 'player:swap', a: one.id, b: two.id });
   ok('two players identical in side, bench and position cannot swap', !!samePlace?.error, samePlace?.error);
 
+  // 8b — placing a player at a spot.
+  // Where somebody stands is only a thing while they are on the pitch, so the
+  // bench and the squad list must let go of it. A live board is usually full,
+  // which is why these use benched players: the rules that matter here are the
+  // ones about clearing and validating, and layoutTeam is tested on its own.
+  const badSlot = await send(0, { type: 'player:assign', id: one.id, team: 'A', slot: 'NOPE' });
+  ok('an unknown spot is refused', !!badSlot?.error, badSlot?.error);
+
+  await send(0, { type: 'player:assign', id: one.id, team: 'A', benched: true, slot: 'ST' });
+  const benched = await awaitState(sockets[1], (st) => st.players.find((p) => p.id === one.id)?.benched === true);
+  ok('a benched player holds no spot on the pitch',
+    benched?.players.find((p) => p.id === one.id)?.placed === null);
+
+  await send(0, { type: 'player:assign', id: one.id, team: null });
+  const pooled = await awaitState(sockets[1], (st) => st.players.find((p) => p.id === one.id)?.team === null);
+  ok('going back to the squad list gives up the spot',
+    pooled?.players.find((p) => p.id === one.id)?.placed === null);
+
+  // The position they are down as is theirs; nothing about placing changes it.
+  ok('placing never rewrites the position a player is down as',
+    pooled?.players.find((p) => p.id === one.id)?.position === 'CM');
+
   // 9 — organiser rights and locking.
   // The board is full from step 3, so free a slot before signing the organiser
   // in. It has to be a connected one — the last entry is the client that was

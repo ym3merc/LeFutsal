@@ -303,6 +303,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border-color: #fff; border-style: solid; background: rgba(255, 255, 255, .3);
   box-shadow: 0 0 0 5px rgba(255, 255, 255, .18);
 }
+/* the spot you are about to drop onto, whether or not somebody is on it */
+.slot.anchor-target .shirt-box {
+  box-shadow: 0 0 0 3px #fff, 0 0 0 8px rgba(255, 255, 255, .22);
+  border-radius: 50%;
+}
 
 .shirt-box {
   width: 46px; height: 46px; border-radius: 10px; display: grid; place-items: center;

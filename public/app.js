@@ -529,11 +529,18 @@ function poolItem(p) {
 
 /* ══════════════════════════════════════════════════════ the shared pitch */
 // Both sides live on one pitch facing each other, the way a team sheet is read.
-// Markers are absolutely positioned, and a name plate hangs below each shirt —
-// so the rows are inset from the ends of the grass in pixels rather than
-// percentages, because the marker is a fixed height while the pitch is not.
-const ROW_INSET_TOP = 26;
-const ROW_INSET_BOTTOM = 62;
+//
+// A player stands on their disc; the name plate hangs off the bottom of it and
+// is not part of where they are. So a marker is pinned by the CENTRE OF ITS
+// DISC, not the middle of the whole thing — centring the whole thing let the
+// plate push the disc upward, and every player sat a plate's-worth above the
+// spot they were filling. On a phone, where the rows are close together, that
+// read as a formation out of line with itself.
+//
+// Which is why the rows are inset from the ends of the grass in pixels rather
+// than percentages: the disc is a fixed size while the pitch is not.
+const DISC = 42;                      // the disc a player stands on
+const ROW_INSET_TOP = DISC / 2 + 5;   // room above the topmost disc
 const COL_INSET = 44;
 // A phone gets the pitch end-on, the way a portrait team sheet reads; anything
 // wide enough gets it side-on, both goals in view at once. Nothing but the
@@ -570,17 +577,21 @@ const MARKER_H = 66;        // one disc and its name plate
 const STACK_PLATE_H = 27;   // each further plate on a clash marker
 const STACK_TAG_H = 24;     // the "LD · clash" strip under one
 const STACK_EXTRA_W = 26;   // discs fanned out sideways
-const GHOST_SIZE = 38;      // an unfilled slot: a dashed circle, no plate
 const MIN_CARD = 52;
 const MAX_CARD = 88;
 
 const halfWidth = (p, cardW) => (p.players === 0
-  ? GHOST_SIZE
+  ? DISC
   : cardW + (p.players > 1 ? STACK_EXTRA_W : 0)) / 2;
 
-const halfHeight = (p) => (p.players === 0
-  ? GHOST_SIZE
-  : MARKER_H + (p.players > 1 ? (p.players - 1) * STACK_PLATE_H + STACK_TAG_H : 0)) / 2;
+/** How far a marker reaches, from the top of its disc downward. */
+const markerHeight = (p) => (p.players === 0
+  ? DISC
+  : MARKER_H + (p.players > 1 ? (p.players - 1) * STACK_PLATE_H + STACK_TAG_H : 0));
+
+// Every marker starts half a disc above its spot and runs downward from there,
+// so two of them miss each other once the gap clears the taller of the two.
+const clearance = (p, q) => Math.max(markerHeight(p), markerHeight(q));
 
 /**
  * Size the pitch and its markers so that no two can collide.
@@ -599,6 +610,12 @@ function fitPitch(node, a) {
   const usableW = node.pitch.clientWidth - COL_INSET * 2;
   if (usableW <= 0) return;
 
+  // The bottom row needs room for whatever hangs below its disc, and a clash
+  // hangs a good deal further down than one player does.
+  const insetBottom = Math.round(Math.max(...points.map(markerHeight)) - DISC / 2 + 6);
+  node.pitch.style.setProperty('--inset-top', `${ROW_INSET_TOP}px`);
+  node.pitch.style.setProperty('--inset-bottom', `${insetBottom}px`);
+
   const pairs = [];
   for (let i = 0; i < points.length; i++) {
     for (let j = i + 1; j < points.length; j++) {
@@ -613,16 +630,16 @@ function fitPitch(node, a) {
   for (const [p, q, dx, dy] of pairs) {
     if (dy <= 0.01) continue;
     if ((dx / 100) * usableW >= halfWidth(p, MIN_CARD) + halfWidth(q, MIN_CARD)) continue;
-    tallest = Math.max(tallest, (halfHeight(p) + halfHeight(q)) / (dy / 100));
+    tallest = Math.max(tallest, clearance(p, q) / (dy / 100));
   }
-  const needed = tallest ? ROW_INSET_TOP + ROW_INSET_BOTTOM + tallest : 0;
+  const needed = tallest ? ROW_INSET_TOP + insetBottom + tallest : 0;
   node.pitch.style.minHeight = `${Math.round(Math.min(needed, 1500))}px`;
 
   // Now the rows are settled, take the widest marker that still clears every
   // neighbour it shares a line with.
-  const usableH = node.pitch.clientHeight - ROW_INSET_TOP - ROW_INSET_BOTTOM;
+  const usableH = node.pitch.clientHeight - ROW_INSET_TOP - insetBottom;
   const overlapsAt = (cardW) => pairs.some(([p, q, dx, dy]) =>
-    (dy / 100) * usableH < halfHeight(p) + halfHeight(q)
+    (dy / 100) * usableH < clearance(p, q)
     && (dx / 100) * usableW < halfWidth(p, cardW) + halfWidth(q, cardW) + 4);
 
   let width = MAX_CARD;
@@ -663,11 +680,17 @@ function renderPitches(a) {
   updateMatchCard(matchNode, a);
 }
 
-/** Place a marker or ghost using the combined-pitch coordinates. */
+/**
+ * Place a marker or ghost using the combined-pitch coordinates.
+ *
+ * `top` is the spot itself. Marker and empty slot alike are then lifted by half
+ * a disc in CSS, so the disc a player stands on lands exactly where the dashed
+ * circle was and nothing hanging below it drags them off the mark.
+ */
 function positionOnPitch(node, at) {
   node.style.left = `calc(${COL_INSET}px + ${at.x / 100} * (100% - ${COL_INSET * 2}px))`;
   node.style.top =
-    `calc(${ROW_INSET_TOP}px + ${at.y / 100} * (100% - ${ROW_INSET_TOP + ROW_INSET_BOTTOM}px))`;
+    `calc(var(--inset-top) + ${at.y / 100} * (100% - var(--inset-top) - var(--inset-bottom)))`;
 }
 
 function buildMatchCard() {
@@ -1394,8 +1417,13 @@ function spotUnder(pitchEl, at) {
   const r = pitchEl.getBoundingClientRect();
   if (!Number.isFinite(at?.clientX) || !Number.isFinite(at?.clientY)) return { team, slot: null };
 
+  const px = (name, fallback) => {
+    const v = parseFloat(pitchEl.style.getPropertyValue(name));
+    return Number.isFinite(v) ? v : fallback;
+  };
+  const insetBottom = px('--inset-bottom', 62);
   const spanX = r.width - COL_INSET * 2;
-  const spanY = r.height - ROW_INSET_TOP - ROW_INSET_BOTTOM;
+  const spanY = r.height - ROW_INSET_TOP - insetBottom;
   if (spanX <= 0 || spanY <= 0) return { team, slot: null };
   const x = ((at.clientX - r.left - COL_INSET) / spanX) * 100;
   const y = ((at.clientY - r.top - ROW_INSET_TOP) / spanY) * 100;

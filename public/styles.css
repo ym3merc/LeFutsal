@@ -273,7 +273,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .pitch svg.markings { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
 .slot {
-  position: absolute; transform: translate(-50%, -50%);
+  /* Pinned by the centre of the disc at its top, not by the middle of the whole
+     marker: the name plate hangs below and must not shove the player upward off
+     the spot they are standing in. --disc-half lifts the box by half a disc so
+     the disc itself straddles the point. */
+  position: absolute; transform: translate(-50%, calc(-1 * var(--disc-half, 21px)));
   width: var(--card-w); display: flex; flex-direction: column; align-items: center;
   touch-action: none; user-select: none; cursor: grab;
   transition: left .16s cubic-bezier(.2, .8, .3, 1), top .16s cubic-bezier(.2, .8, .3, 1);
@@ -286,7 +290,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .slot.dragging { opacity: .35; }
 .slot.vanishing, .pool-item.vanishing, .bench-item.vanishing {
-  opacity: 0; transform: translate(-50%, -50%) scale(.85); transition: opacity .12s, transform .12s;
+  opacity: 0; transform: translate(-50%, calc(-1 * var(--disc-half, 21px))) scale(.85);
+  transition: opacity .12s, transform .12s;
   pointer-events: none;
 }
 .pool-item.vanishing, .bench-item.vanishing { transform: scale(.9); }
@@ -770,20 +775,25 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .pitch.combined .slot { width: var(--card-w, 74px); }
 /* a clash spreads its discs sideways, so it needs more room than one player */
 .pitch.combined .slot.stack { width: calc(var(--card-w, 74px) + 26px); }
-.pitch.combined .anchor-ghost { width: 38px; height: 38px; }
+/* The disc every player stands on, and the half of it markers are lifted by so
+   that a filled spot lands exactly where the dashed one was. */
+.pitch.combined { --disc-half: 21px; }
+.pitch.combined .anchor-ghost { width: 42px; height: 42px; }
 
 .benches { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); }
 .benches .bench { border-top: 0; background: var(--panel); min-height: 62px; }
 .benches .bench-label { color: var(--bench-accent, var(--text-faint)); }
 
 /* sixteen players share this pitch, so the markers are trimmed to suit */
+/* Every disc is the same size and block-level, on a clash marker as much as on
+   a single player: left inline, the svg picks up a line-height's worth of space
+   underneath it and the disc drifts below the spot it is meant to sit on. */
 .pitch.combined .shirt-box { width: 42px; height: 42px; border-radius: 50%; }
-.pitch.combined .shirt-box svg { width: 42px; height: 42px; display: block; }
-.pitch.combined .anchor-ghost { width: 34px; height: 34px; }
+.pitch.combined .shirt-box svg,
+.pitch.combined .stack-shirt svg { width: 42px; height: 42px; display: block; }
 .pitch.combined .anchor-ghost span { font-size: 10px; }
 .pitch.combined .stack-shirt { margin-left: -18px; }
-.pitch.combined.tight .shirt-box,
-.pitch.combined.tight .shirt-box svg { width: 36px; height: 36px; }
+
 
 /* the name plate: a pill that sits under the disc and overlaps it slightly,
    so a marker reads as one object rather than a badge above a label */

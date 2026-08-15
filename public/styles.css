@@ -14,9 +14,12 @@
   --warn: #ffc247;
   --wa: #25d366;
 
-  --pitch-1: #41a457;
-  --pitch-2: #379a4c;
+  --pitch-1: #4aab5d;
+  --pitch-2: #37974b;
   --pitch-line: rgba(255, 255, 255, .92);
+  /* Fine noise, squashed flat so it reads as blades lying the same way rather
+     than as television static. Inline so the pitch needs no network request. */
+  --turf-texture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9 0.16' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)' opacity='0.26'/%3E%3C/svg%3E");
 
   --radius: 14px;
   --shadow: 0 10px 30px rgba(0, 0, 0, .35);
@@ -210,7 +213,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .vs-btn.is-active { background: var(--panel-2); color: var(--text); }
 
-.pitches { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-height: 0; overflow-y: auto; }
+/* One card holds both sides now, so it gets the whole column rather than
+   sitting in the left half of a two-team grid. */
+.pitches { flex: 1; display: block; min-height: 0; overflow-y: auto; }
 .pitches[data-view="A"], .pitches[data-view="B"] { grid-template-columns: minmax(0, 640px); justify-content: center; }
 .pitches[data-view="A"] .team-card[data-team="B"],
 .pitches[data-view="B"] .team-card[data-team="A"] { display: none; }
@@ -253,14 +258,16 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* the ground */
 .pitch {
   position: relative; aspect-ratio: 68 / 88; width: 100%;
-  /* Grass, front to back: edge fall-off, mown stripes, then the turf itself.
-     The stripes are translucent passes over the gradient rather than solid
-     bands, so the field reads as mown grass instead of a striped diagram. */
+  /* Grass, front to back: a blade texture, edge fall-off, the mower's stripes,
+     then the turf itself. The texture is fine noise stretched sideways, which
+     is what stops close-up grass reading as flat paint; the stripes are
+     translucent passes over the gradient rather than solid bands. */
   background:
-    radial-gradient(120% 85% at 50% 50%, rgba(0, 0, 0, 0) 30%, rgba(0, 30, 10, .30) 100%),
-    repeating-linear-gradient(180deg,
-      rgba(0, 40, 12, .055) 0 6.25%, rgba(255, 255, 255, .055) 6.25% 12.5%),
-    linear-gradient(180deg, var(--pitch-1) 0%, var(--pitch-2) 50%, var(--pitch-1) 100%);
+    var(--turf-texture),
+    radial-gradient(125% 90% at 50% 50%, rgba(0, 0, 0, 0) 32%, rgba(0, 28, 9, .34) 100%),
+    repeating-linear-gradient(90deg,
+      rgba(0, 40, 12, .075) 0 4.166%, rgba(255, 255, 255, .075) 4.166% 8.333%),
+    linear-gradient(160deg, var(--pitch-1) 0%, var(--pitch-2) 55%, #2f8b43 100%);
   overflow: hidden;
 }
 .pitch svg.markings { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -603,7 +610,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 
 /* ══════════════════════════════════════════════════════════════ responsive */
-@media (max-width: 1180px) {
+/* A side-on pitch wants the width more than the balance panel wants a column
+   of its own, so the panel only keeps one on a genuinely wide screen. */
+@media (max-width: 1500px) {
   .layout { grid-template-columns: 220px minmax(0, 1fr); }
   .balance { grid-column: 1 / -1; }
   .balance .activity { display: none; }
@@ -659,16 +668,67 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: flex; flex-direction: column; overflow: hidden; min-width: 0;
   max-width: 620px; width: 100%; margin: 0 auto;
 }
+/* side-on, the card takes the width it has: the pitch is wider than it is tall */
+.match-card.wide { max-width: 1180px; }
 
-.match-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
-.match-side { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
-.match-side.side-B { flex-direction: row-reverse; }
-.match-team-name { font-weight: 800; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.match-vs {
-  flex: none; width: 34px; height: 34px; border-radius: 50%;
-  background: var(--bg-2); border: 1px solid var(--line);
-  display: grid; place-items: center; font-size: 11px; font-weight: 900; color: var(--text-dim);
+/* ── the header: two crests either side of a lit VS badge */
+.match-head {
+  display: flex; align-items: center; gap: 8px; padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, #16203a 0%, #0e1628 100%);
 }
+.match-side { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.match-side.side-B { flex-direction: row-reverse; text-align: right; }
+.match-side-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.match-side-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.match-side.side-B .match-side-top { flex-direction: row-reverse; }
+.match-side.side-B .formation-sel { align-self: flex-end; text-align: right; }
+.match-team-name {
+  font-weight: 800; font-size: 17px; letter-spacing: .6px; text-transform: uppercase;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.match-head .team-swatch {
+  flex: none; width: 34px; height: 38px; padding: 0; border: 0; background: none;
+  cursor: pointer; border-radius: 0; display: grid; place-items: center;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5));
+}
+.match-head .team-swatch:hover { transform: translateY(-1px); }
+/* the formation reads as a caption, but is still the control that changes it */
+.match-head .formation-sel {
+  background: none; border: 0; padding: 0; max-width: 150px;
+  color: var(--text-dim); font-size: 12px; font-weight: 600; letter-spacing: .4px; cursor: pointer;
+}
+.match-head .formation-sel:hover { color: var(--text); }
+.match-head .formation-sel option { background: var(--panel-2); color: var(--text); }
+.match-vs {
+  flex: none; min-width: 74px; height: 36px; border-radius: 999px;
+  background: radial-gradient(120% 160% at 50% 0%, #22304f 0%, #0b1220 100%);
+  border: 1px solid rgba(160, 190, 255, .35);
+  box-shadow: 0 0 16px rgba(120, 170, 255, .22), inset 0 1px 0 rgba(255, 255, 255, .12);
+  display: grid; place-items: center;
+  font-size: 13px; font-weight: 900; letter-spacing: 1.5px; color: #dfe8ff;
+}
+
+/* ── the key under the pitch */
+.match-legend {
+  display: flex; flex-wrap: wrap; gap: 8px; padding: 9px 10px;
+  border-top: 1px solid var(--line); background: var(--bg-2);
+}
+.legend-group {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 7px 11px;
+}
+.legend-kits, .legend-keys { flex: 1 1 auto; }
+.legend-count { margin-left: auto; gap: 7px; }
+.legend-kit { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; }
+.legend-kit i { width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid; }
+.legend-key { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-faint); }
+.legend-key b {
+  font-size: 10px; font-weight: 800; letter-spacing: .5px; color: var(--text);
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 2px 5px;
+}
+.legend-count b { font-size: 13px; font-weight: 800; }
+.legend-count span { font-size: 11px; color: var(--text-faint); }
 
 .match-status {
   display: flex; gap: 10px; flex-wrap: wrap; justify-content: space-between;
@@ -679,36 +739,57 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .status-part.clash { color: var(--warn); font-weight: 700; }
 
 /* the pitch is now a full one, both goals drawn */
-.pitch.combined { aspect-ratio: 68 / 104; }
-.pitch.combined.aim-top::before,
-.pitch.combined.aim-bottom::before {
-  content: ''; position: absolute; left: 0; right: 0; height: 50%;
-  background: rgba(255, 255, 255, .13); pointer-events: none;
+.pitch.combined {
+  aspect-ratio: 68 / 104;
+  border: 3px solid rgba(126, 214, 143, .5); border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .45), inset 0 0 60px rgba(0, 26, 8, .28);
+}
+/* landscape: the same pitch turned side-on, both goals in view at once */
+.match-card.wide .pitch.combined { aspect-ratio: 104 / 68; }
+
+/* the half you are about to drop into */
+.pitch.combined.aim-a::before,
+.pitch.combined.aim-b::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: rgba(255, 255, 255, .13);
   box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .6);
 }
-.pitch.combined.aim-top::before { top: 0; }
-.pitch.combined.aim-bottom::before { bottom: 0; }
+.pitch.combined.aim-a::before { bottom: 50%; }
+.pitch.combined.aim-b::before { top: 50%; }
+.match-card.wide .pitch.combined.aim-a::before { inset: 0 50% 0 0; }
+.match-card.wide .pitch.combined.aim-b::before { inset: 0 0 0 50%; }
 
 /* smaller markers, because sixteen of them now share one pitch */
-.pitch.combined .slot { --card-w: 74px; width: var(--card-w); }
-.pitch.combined .shirt-box { width: 40px; height: 40px; }
+/* The width comes from the pitch, which measures what the formation leaves
+   between two players in a row; 74px is only the fallback before it does. */
+.pitch.combined .slot { width: var(--card-w, 74px); }
+/* a clash spreads its discs sideways, so it needs more room than one player */
+.pitch.combined .slot.stack { width: calc(var(--card-w, 74px) + 26px); }
 .pitch.combined .anchor-ghost { width: 38px; height: 38px; }
-.pitch.combined .plate .nm { font-size: 11px; }
-.pitch.combined .plate .ps { font-size: 9.5px; }
 
 .benches { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); }
 .benches .bench { border-top: 0; background: var(--panel); min-height: 62px; }
 .benches .bench-label { color: var(--bench-accent, var(--text-faint)); }
 
 /* sixteen players share this pitch, so the markers are trimmed to suit */
-.pitch.combined .shirt-box { width: 36px; height: 36px; }
-.pitch.combined .shirt-box svg { width: 36px; height: 36px; }
-.pitch.combined .plate { padding: 2px; }
-.pitch.combined .plate .nm { font-size: 10.5px; line-height: 1.15; }
-.pitch.combined .plate .ps { font-size: 9px; }
+.pitch.combined .shirt-box { width: 42px; height: 42px; border-radius: 50%; }
+.pitch.combined .shirt-box svg { width: 42px; height: 42px; display: block; }
 .pitch.combined .anchor-ghost { width: 34px; height: 34px; }
 .pitch.combined .anchor-ghost span { font-size: 10px; }
 .pitch.combined .stack-shirt { margin-left: -18px; }
-.pitch.combined.tight .plate .nm { font-size: 9.5px; }
 .pitch.combined.tight .shirt-box,
-.pitch.combined.tight .shirt-box svg { width: 32px; height: 32px; }
+.pitch.combined.tight .shirt-box svg { width: 36px; height: 36px; }
+
+/* the name plate: a pill that sits under the disc and overlaps it slightly,
+   so a marker reads as one object rather than a badge above a label */
+.pitch.combined .slot .plate {
+  margin-top: -7px; border-radius: 999px; padding: 3px 8px;
+  background: linear-gradient(180deg, #ffffff 0%, #e8edf6 100%);
+  box-shadow: 0 3px 7px rgba(0, 0, 0, .45); width: auto; max-width: 100%;
+}
+.pitch.combined .slot .plate .nm { font-size: 11px; line-height: 1.2; font-weight: 700; }
+.pitch.combined .slot .plate .ps { font-size: 8.5px; letter-spacing: .4px; line-height: 1.1; }
+.pitch.combined.tight .slot .plate { padding: 2px 6px; }
+.pitch.combined.tight .slot .plate .nm { font-size: 9.5px; }
+.pitch.combined .slot.stack .plate { margin-top: 0; border-radius: 6px; }
+.pitch.combined .shirt-box { filter: drop-shadow(0 3px 5px rgba(0, 0, 0, .5)); }

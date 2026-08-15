@@ -1,6 +1,7 @@
 import {
-  FORMATIONS, POSITIONS, POSITION_CODES, GROUPS, GROUP_LABEL,
-  formationOf, groupOf, labelOf, anchorCounts, layoutTeam, combinedPoint, familyOf, FAMILY_LABEL,
+  FORMATIONS, POSITIONS, POSITION_CODES, GROUPS, GROUP_LABEL, GROUP_ABBR,
+  formationOf, groupOf, labelOf, anchorCounts, layoutTeam, combinedPoint, numberSpots,
+  familyOf, FAMILY_LABEL,
 } from './formations.js';
 import { TEAM_COLORS, textOn, outlineOn, isLight, colorName } from './teams.js';
 import { createMusingDeck } from './facts.js';
@@ -532,61 +533,126 @@ function poolItem(p) {
 // percentages, because the marker is a fixed height while the pitch is not.
 const ROW_INSET_TOP = 26;
 const ROW_INSET_BOTTOM = 62;
-const COL_INSET = 40;
-// Every row needs at least this much height or the name plates collide with the
-// shirts below them. Sixteen players share one pitch, so the pitch is given a
-// minimum height from its own contents rather than being left to an aspect
-// ratio that would squeeze them together.
-const ROW_MIN_HEIGHT = 78;
+const COL_INSET = 44;
+// A phone gets the pitch end-on, the way a portrait team sheet reads; anything
+// wide enough gets it side-on, both goals in view at once. Nothing but the
+// coordinate mapping changes between them — same markers, same drag handling —
+// so a formation cannot come out right in one view and wrong in the other.
+const WIDE_VIEW = window.matchMedia('(min-width: 900px)');
+let pitchView = WIDE_VIEW.matches ? 'horizontal' : 'vertical';
 
 let matchNode = null;
 let lastLayout = null;
 
-/** Every occupied point on the shared pitch, as percentages. */
+/**
+ * Every occupied point on the shared pitch, as percentages of the current view,
+ * carrying how many players stand there — a clash is drawn as several discs
+ * side by side under stacked name plates, so it takes more room than one player.
+ */
 function allPoints(a) {
   const points = [];
   for (const [id, onTop] of [['A', true], ['B', false]]) {
-    for (const s of [...a.teams[id].spots, ...a.teams[id].emptySlots]) {
-      points.push(combinedPoint(s, onTop));
+    for (const s of a.teams[id].spots) {
+      points.push({ ...combinedPoint(s, onTop, pitchView), players: s.players.length });
+    }
+    for (const s of a.teams[id].emptySlots) {
+      points.push({ ...combinedPoint(s, onTop, pitchView), players: 0 });
     }
   }
   return points;
 }
 
+// A marker is a disc with a name plate hanging off it; two of them clash only
+// if they are close in BOTH directions at once. A clash marker carries a plate
+// per player and spreads its discs sideways, so it is both taller and wider.
+const MARKER_H = 66;        // one disc and its name plate
+const STACK_PLATE_H = 27;   // each further plate on a clash marker
+const STACK_TAG_H = 24;     // the "LD · clash" strip under one
+const STACK_EXTRA_W = 26;   // discs fanned out sideways
+const GHOST_SIZE = 38;      // an unfilled slot: a dashed circle, no plate
+const MIN_CARD = 52;
+const MAX_CARD = 88;
+
+const halfWidth = (p, cardW) => (p.players === 0
+  ? GHOST_SIZE
+  : cardW + (p.players > 1 ? STACK_EXTRA_W : 0)) / 2;
+
+const halfHeight = (p) => (p.players === 0
+  ? GHOST_SIZE
+  : MARKER_H + (p.players > 1 ? (p.players - 1) * STACK_PLATE_H + STACK_TAG_H : 0)) / 2;
+
 /**
- * The closest two markers come, horizontally within a row and vertically
- * between rows. Rows are not evenly spaced — a keeper sits much nearer their
- * defence than the defence sits to midfield — so the tightest pair is what the
- * pitch has to be sized for, not the average.
+ * Size the pitch and its markers so that no two can collide.
+ *
+ * This is measured rather than guessed. An earlier version decided which
+ * markers shared a row from their coordinates alone, which only held while the
+ * pitch was portrait: turned side-on, a formation's rows become its columns and
+ * the rule of thumb put a keeper on top of their own left back. Working in
+ * pixels from the pitch as it actually is holds in either orientation.
+ *
+ * Height first, because the width that fits depends on how far apart the rows
+ * end up; then the width, from the height that resulted.
  */
-function tightestGaps(a) {
+function fitPitch(node, a) {
   const points = allPoints(a);
-  let across = 100;
-  let down = 100;
-  for (const p of points) {
-    for (const q of points) {
-      if (p === q) continue;
-      if (Math.abs(p.y - q.y) <= 4) across = Math.min(across, Math.abs(p.x - q.x));
-      if (Math.abs(p.x - q.x) <= 6) down = Math.min(down, Math.abs(p.y - q.y));
-      else if (Math.abs(p.y - q.y) > 0.5) down = Math.min(down, Math.abs(p.y - q.y) * 1.6);
+  const usableW = node.pitch.clientWidth - COL_INSET * 2;
+  if (usableW <= 0) return;
+
+  const pairs = [];
+  for (let i = 0; i < points.length; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      pairs.push([points[i], points[j],
+        Math.abs(points[i].x - points[j].x), Math.abs(points[i].y - points[j].y)]);
     }
   }
-  return { across: across === 100 ? 30 : across, down: down === 100 ? 12 : Math.max(down, 4) };
-}
 
-function fitMarkers(node, a) {
-  const usable = node.pitch.clientWidth - COL_INSET * 2;
-  if (usable <= 0) return;
-  const gapPx = (tightestGaps(a).across / 100) * usable;
-  const width = Math.max(52, Math.min(88, Math.floor(gapPx) - 6));
+  // Anything near enough side to side to touch has to clear the plates between
+  // them, measured at the narrowest a marker is ever allowed to be.
+  let tallest = 0;
+  for (const [p, q, dx, dy] of pairs) {
+    if (dy <= 0.01) continue;
+    if ((dx / 100) * usableW >= halfWidth(p, MIN_CARD) + halfWidth(q, MIN_CARD)) continue;
+    tallest = Math.max(tallest, (halfHeight(p) + halfHeight(q)) / (dy / 100));
+  }
+  const needed = tallest ? ROW_INSET_TOP + ROW_INSET_BOTTOM + tallest : 0;
+  node.pitch.style.minHeight = `${Math.round(Math.min(needed, 1500))}px`;
+
+  // Now the rows are settled, take the widest marker that still clears every
+  // neighbour it shares a line with.
+  const usableH = node.pitch.clientHeight - ROW_INSET_TOP - ROW_INSET_BOTTOM;
+  const overlapsAt = (cardW) => pairs.some(([p, q, dx, dy]) =>
+    (dy / 100) * usableH < halfHeight(p) + halfHeight(q)
+    && (dx / 100) * usableW < halfWidth(p, cardW) + halfWidth(q, cardW) + 4);
+
+  let width = MAX_CARD;
+  while (width > MIN_CARD && overlapsAt(width)) width -= 1;
   node.pitch.style.setProperty('--card-w', `${width}px`);
   node.pitch.classList.toggle('tight', width < 66);
 }
 
-// The pitch is fluid, so a window resize can change what fits.
-window.addEventListener('resize', () => {
-  if (matchNode && lastLayout) fitMarkers(matchNode, lastLayout);
-});
+/**
+ * Keep the board in step with the window.
+ *
+ * Crossing the width where the pitch turns needs the whole thing redrawn — the
+ * markings, every marker's coordinates and the drop halves all change together
+ * — while a smaller change only affects what fits. The check is driven off the
+ * plain resize event rather than the media query's own `change`, because a
+ * window can end up the other side of the breakpoint without that event ever
+ * arriving, which left the pitch drawn end-on inside a portrait card.
+ */
+function syncToViewport() {
+  if (!matchNode || !lastLayout) return;
+  const wanted = WIDE_VIEW.matches ? 'horizontal' : 'vertical';
+  if (wanted !== pitchView) {
+    pitchView = wanted;
+    safeRender();
+  } else {
+    fitPitch(matchNode, lastLayout);
+  }
+}
+
+window.addEventListener('resize', syncToViewport);
+WIDE_VIEW.addEventListener('change', syncToViewport);
 
 function renderPitches(a) {
   if (!matchNode) {
@@ -606,7 +672,7 @@ function positionOnPitch(node, at) {
 function buildMatchCard() {
   const root = el('section', 'match-card');
 
-  // ── header: both kits either side of a VS badge
+  // ── header: a crest, name and formation either side of a VS badge
   const head = el('div', 'match-head');
   const sides = {};
   for (const id of ['A', 'B']) {
@@ -616,15 +682,20 @@ function buildMatchCard() {
     swatch.setAttribute('aria-haspopup', 'true');
     swatch.addEventListener('click', (e) => { e.stopPropagation(); openColorPicker(id, swatch); });
 
+    const text = el('div', 'match-side-text');
+    const top = el('div', 'match-side-top');
     const name = el('span', 'match-team-name');
     const count = el('span', 'team-count');
+    top.append(name, count);
+
     const formation = el('select', 'formation-sel');
     formation.setAttribute('aria-label', 'Formation');
     formation.innerHTML = Object.entries(FORMATIONS)
       .map(([key, f]) => `<option value="${key}">${f.sideLabel} · ${f.name}</option>`).join('');
     formation.addEventListener('change', () => send({ type: 'team:set', team: id, formation: formation.value }));
 
-    side.append(swatch, name, count, formation);
+    text.append(top, formation);
+    side.append(swatch, text);
     head.appendChild(side);
     sides[id] = { side, swatch, name, count, formation };
     if (id === 'A') head.appendChild(el('div', 'match-vs', 'VS'));
@@ -634,6 +705,7 @@ function buildMatchCard() {
 
   const pitch = el('div', 'pitch combined');
   pitch.dataset.drop = 'pitch';
+  pitch.dataset.view = pitchView;
   pitch.innerHTML = pitchMarkings();
 
   const benches = el('div', 'benches');
@@ -649,42 +721,72 @@ function buildMatchCard() {
     benchNodes[id] = { bench, label, row };
   }
 
-  root.append(head, status, pitch, benches);
-  return { root, sides, status, pitch, benchNodes };
+  const legend = el('div', 'match-legend');
+
+  root.append(head, status, pitch, legend, benches);
+  return { root, sides, status, pitch, legend, benchNodes };
+}
+
+/** The key under the pitch: who wears what, what the badges mean, how many. */
+function renderLegend(node, a) {
+  const kits = ['A', 'B'].map((id) => {
+    const t = a.teams[id].team;
+    return `<span class="legend-kit"><i style="background:${t.color};border-color:${outlineOn(t.color)}"></i>${esc(t.name)}</span>`;
+  }).join('');
+  const keys = GROUPS
+    .map((g) => `<span class="legend-key"><b>${GROUP_ABBR[g]}</b>${esc(GROUP_LABEL[g].replace(/s$/, ''))}</span>`)
+    .join('');
+  const playing = a.teams.A.playing.length + a.teams.B.playing.length;
+  node.legend.innerHTML =
+    `<div class="legend-group legend-kits">${kits}</div>` +
+    `<div class="legend-group legend-keys">${keys}</div>` +
+    `<div class="legend-group legend-count">` +
+      `<b>${playing} player${playing === 1 ? '' : 's'}</b>` +
+      `<span>${a.teams.A.playing.length} v ${a.teams.B.playing.length}</span></div>`;
 }
 
 /**
  * A full pitch: both goals, both boxes, halfway line.
  *
- * The geometry mirrors `drawFullPitch` in the PNG export — same insets, same
- * box proportions, same netting — so the board and the downloaded image are
- * the same picture at two sizes.
+ * Written once for a pitch 68 wide and 104 long, then turned by the `view` — a
+ * portrait pitch draws it as-is, a landscape one rotates the whole group a
+ * quarter turn. One set of markings for both orientations means the two views
+ * can never drift apart, and the same numbers drive `drawFullPitch` in the PNG.
  */
-function pitchMarkings() {
-  return `<svg class="markings" viewBox="0 0 68 104" preserveAspectRatio="none" aria-hidden="true">
-    <g fill="none" stroke="var(--pitch-line)" stroke-width=".35" stroke-linejoin="round">
-      <rect x="2.6" y="2.6" width="62.8" height="98.8" />
-      <line x1="2.6" y1="52" x2="65.4" y2="52" />
-      <circle cx="34" cy="52" r="8.5" />
-      <circle cx="34" cy="52" r=".6" fill="var(--pitch-line)" stroke="none" />
+function pitchMarkings(view = pitchView) {
+  const wide = view === 'horizontal';
+  const box = wide
+    // (x, y) → (y, 68 − x): the near end of the portrait pitch, where team A
+    // defends, becomes the left end of the landscape one.
+    ? { viewBox: '0 0 104 68', transform: 'translate(0 68) rotate(-90)' }
+    : { viewBox: '0 0 68 104', transform: '' };
 
-      <rect x="15.8" y="2.6" width="36.4" height="14.3" />
-      <rect x="25.2" y="2.6" width="17.6" height="5.4" />
-      <circle cx="34" cy="12.3" r=".55" fill="var(--pitch-line)" stroke="none" />
-      <path d="M26.85 16.9 A 8.5 8.5 0 0 0 41.15 16.9" />
+  return `<svg class="markings" viewBox="${box.viewBox}" preserveAspectRatio="none" aria-hidden="true">
+    <g transform="${box.transform}">
+      <g fill="none" stroke="var(--pitch-line)" stroke-width=".35" stroke-linejoin="round">
+        <rect x="2.6" y="2.6" width="62.8" height="98.8" rx=".6" />
+        <line x1="2.6" y1="52" x2="65.4" y2="52" />
+        <circle cx="34" cy="52" r="8.5" />
+        <circle cx="34" cy="52" r=".6" fill="var(--pitch-line)" stroke="none" />
 
-      <rect x="15.8" y="87.1" width="36.4" height="14.3" />
-      <rect x="25.2" y="96" width="17.6" height="5.4" />
-      <circle cx="34" cy="91.7" r=".55" fill="var(--pitch-line)" stroke="none" />
-      <path d="M26.85 87.1 A 8.5 8.5 0 0 1 41.15 87.1" />
+        <rect x="15.8" y="2.6" width="36.4" height="14.3" />
+        <rect x="25.2" y="2.6" width="17.6" height="5.4" />
+        <circle cx="34" cy="12.3" r=".55" fill="var(--pitch-line)" stroke="none" />
+        <path d="M26.85 16.9 A 8.5 8.5 0 0 0 41.15 16.9" />
 
-      <path d="M2.6 5.6 A 3 3 0 0 0 5.6 2.6" />
-      <path d="M62.4 2.6 A 3 3 0 0 0 65.4 5.6" />
-      <path d="M2.6 98.4 A 3 3 0 0 1 5.6 101.4" />
-      <path d="M65.4 98.4 A 3 3 0 0 0 62.4 101.4" />
+        <rect x="15.8" y="87.1" width="36.4" height="14.3" />
+        <rect x="25.2" y="96" width="17.6" height="5.4" />
+        <circle cx="34" cy="91.7" r=".55" fill="var(--pitch-line)" stroke="none" />
+        <path d="M26.85 87.1 A 8.5 8.5 0 0 1 41.15 87.1" />
+
+        <path d="M2.6 5.6 A 3 3 0 0 0 5.6 2.6" />
+        <path d="M62.4 2.6 A 3 3 0 0 0 65.4 5.6" />
+        <path d="M2.6 98.4 A 3 3 0 0 1 5.6 101.4" />
+        <path d="M65.4 98.4 A 3 3 0 0 0 62.4 101.4" />
+      </g>
+      ${goalMarkings(2.6, -1)}
+      ${goalMarkings(101.4, 1)}
     </g>
-    ${goalMarkings(2.6, -1)}
-    ${goalMarkings(101.4, 1)}
   </svg>`;
 }
 
@@ -705,24 +807,40 @@ function goalMarkings(lineY, dir) {
   }
   const back = dir < 0 ? top : top + depth;
   return `<g aria-hidden="true">
-    <rect x="${left}" y="${top}" width="${w}" height="${depth}" fill="rgba(255,255,255,.10)" />
-    <path d="${mesh.join(' ')}" fill="none" stroke="rgba(255,255,255,.55)" stroke-width=".12" />
+    <rect x="${left}" y="${top}" width="${w}" height="${depth}" fill="rgba(255,255,255,.12)" />
+    <path d="${mesh.join(' ')}" fill="none" stroke="rgba(255,255,255,.6)" stroke-width=".12" />
     <path d="M${left} ${lineY} V${back} H${left + w} V${lineY}"
           fill="none" stroke="#fff" stroke-width=".4" stroke-linejoin="round" />
   </g>`;
 }
 
-function shirtSVG(color, label) {
+/**
+ * A player's disc: what they are doing above, what number they wear below.
+ *
+ * The kit colour fills the disc and the text takes whichever of black or white
+ * stays readable on it, so a white kit and a black kit are both legible without
+ * either being special-cased.
+ */
+function discSVG(color, group, number) {
   const ink = textOn(color);
   const edge = outlineOn(color);
-  const collar = isLight(color) ? 'rgba(15,23,42,.18)' : 'rgba(0,0,0,.30)';
-  const halo = isLight(color) ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.35)';
-  return `<svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true">
-    <path d="M12 7 L18.5 4 Q24 8.5 29.5 4 L36 7 L45 13.5 L39.5 20.5 L36.5 18 V44 H11.5 V18 L8.5 20.5 L3 13.5 Z"
-          fill="${color}" stroke="${edge}" stroke-width="1.2" stroke-linejoin="round"/>
-    <path d="M18.5 4 Q24 8.5 29.5 4 L27.5 8.5 Q24 11 20.5 8.5 Z" fill="${collar}"/>
-    <text x="24" y="34" text-anchor="middle" font-size="14" font-weight="800"
-          fill="${ink}" style="paint-order:stroke" stroke="${halo}" stroke-width="2.5">${esc(label)}</text>
+  const faint = isLight(color) ? 'rgba(15,23,42,.62)' : 'rgba(255,255,255,.72)';
+  return `<svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
+    <circle cx="24" cy="24" r="21" fill="${color}" stroke="${edge}" stroke-width="2"/>
+    <text x="24" y="20" text-anchor="middle" font-size="11" font-weight="800"
+          letter-spacing=".4" fill="${faint}">${esc(group)}</text>
+    <text x="24" y="38" text-anchor="middle" font-size="19" font-weight="800"
+          fill="${ink}">${esc(number)}</text>
+  </svg>`;
+}
+
+/** The crest beside a team's name in the header. */
+function crestSVG(color) {
+  const edge = outlineOn(color);
+  return `<svg viewBox="0 0 32 36" width="34" height="38" aria-hidden="true">
+    <path d="M16 1.5 L30 6 V19 Q30 29 16 34.5 Q2 29 2 19 V6 Z"
+          fill="${color}" stroke="${edge}" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M16 1.5 L30 6 V19 Q30 25 23 29 Q16 20 16 1.5 Z" fill="rgba(255,255,255,.14)"/>
   </svg>`;
 }
 
@@ -730,7 +848,7 @@ function updateMatchCard(node, a) {
   for (const id of ['A', 'B']) {
     const t = a.teams[id];
     const s = node.sides[id];
-    s.swatch.style.background = t.team.color;
+    s.swatch.innerHTML = crestSVG(t.team.color);
     s.swatch.title = `${t.team.name} kit: ${colorName(t.team.color)} — click to change`;
     s.swatch.setAttribute('aria-label', `${t.team.name} kit colour, ${colorName(t.team.color)}. Click to change.`);
     s.name.textContent = t.team.name;
@@ -755,34 +873,36 @@ function updateMatchCard(node, a) {
 
   // ── the pitch
   $$('.slot, .stack, .anchor-ghost', node.pitch).forEach((n) => n.remove());
+  if (node.pitch.dataset.view !== pitchView) {
+    node.pitch.dataset.view = pitchView;
+    node.pitch.innerHTML = pitchMarkings();
+  }
+  node.root.classList.toggle('wide', pitchView === 'horizontal');
 
-  // Tall enough that even the closest pair of rows clears a marker's height.
-  const gaps = tightestGaps(a);
-  const needed = ROW_INSET_TOP + ROW_INSET_BOTTOM + (ROW_MIN_HEIGHT / (gaps.down / 100));
-  node.pitch.style.minHeight = `${Math.round(Math.min(needed, 1500))}px`;
-
-  // Markers are sized from the space the formation actually leaves between two
-  // players in the same row, so three across a narrow pitch shrink to fit rather
-  // than overlapping.
+  // The pitch is sized from the space this formation actually leaves between
+  // players, so a crowded one shrinks its markers rather than overlapping them.
   lastLayout = a;
-  fitMarkers(node, a);
+  fitPitch(node, a);
 
   for (const [id, onTop] of [['A', true], ['B', false]]) {
     const t = a.teams[id];
+    const numbers = numberSpots(t.spots);
 
     for (const empty of t.emptySlots) {
       const ghost = el('div', 'anchor-ghost', `<span>${esc(empty.pos)}</span>`);
-      positionOnPitch(ghost, combinedPoint(empty, onTop));
+      positionOnPitch(ghost, combinedPoint(empty, onTop, pitchView));
       ghost.dataset.anchor = empty.pos;
       ghost.dataset.team = id;
       node.pitch.appendChild(ghost);
     }
     for (const spot of t.spots) {
-      const marker = spotNode(t, spot, a);
-      positionOnPitch(marker, combinedPoint(spot, onTop));
+      const marker = spotNode(t, spot, numbers);
+      positionOnPitch(marker, combinedPoint(spot, onTop, pitchView));
       node.pitch.appendChild(marker);
     }
   }
+
+  renderLegend(node, a);
 
   // ── benches, one per side
   for (const id of ['A', 'B']) {
@@ -830,11 +950,12 @@ function positionAria(player, spot) {
  * One point on the pitch. Usually a single player; when two or more compete for
  * the same slot they are drawn overlapping, because that is what is happening.
  */
-function spotNode(t, spot, a) {
+function spotNode(t, spot, numbers) {
   const single = spot.players.length === 1;
   const node = el('div', single ? 'slot filled' : 'slot stack conflict');
   node.dataset.team = t.id;
   node.style.zIndex = single ? 2 : 4;
+  const group = GROUP_ABBR[groupOf(spot.pos)];
 
   if (single) {
     const p = spot.players[0];
@@ -843,11 +964,11 @@ function spotNode(t, spot, a) {
     if (selectedId === p.id) node.classList.add('selected');
     if (p.position !== spot.pos) node.classList.add('covering');
     node.innerHTML =
-      `<div class="shirt-box">${shirtSVG(t.team.color, initials(p.name))}` +
+      `<div class="shirt-box">${discSVG(t.team.color, group, numbers.get(p.id) ?? '')}` +
       `<button class="x" title="Send ${esc(p.name)} back to the squad" aria-label="Send ${esc(p.name)} back to the squad">✕</button></div>` +
       `<div class="plate"><div class="nm">${esc(p.name)}</div>` +
       `<div class="ps">${positionLabel(p, spot)}</div></div>`;
-    node.setAttribute('aria-label', `${p.name}, ${positionAria(p, spot)}, ${t.team.name}. Press Enter for options.`);
+    node.setAttribute('aria-label', `${p.name}, number ${numbers.get(p.id)}, ${positionAria(p, spot)}, ${t.team.name}. Press Enter for options.`);
     node.title = `${p.name}\n${positionAria(p, spot)}\n${t.team.name}`;
     node.querySelector('.x').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -863,7 +984,7 @@ function spotNode(t, spot, a) {
         data-player="${p.id}" tabindex="0" style="z-index:${spot.players.length - i}"
         title="${esc(p.name)} — ${esc(positionAria(p, spot))}"
         aria-label="${esc(p.name)}, ${esc(positionAria(p, spot))}, ${esc(t.team.name)}, position clash.">
-        ${shirtSVG(t.team.color, initials(p.name))}</span>`)
+        ${discSVG(t.team.color, group, numbers.get(p.id) ?? '')}</span>`)
     .join('');
 
   const plates = spot.players.map((p) => `
@@ -891,7 +1012,6 @@ function spotNode(t, spot, a) {
   node.setAttribute('role', 'group');
   node.setAttribute('aria-label', `Position clash: ${spot.players.length} ${label}s on ${t.team.name} — ${names}.`);
   node.title = `${spot.players.length} ${label}s on ${t.team.name}\n${names}\n\nMove one to the other team.`;
-  void a;
   return node;
 }
 
@@ -1053,7 +1173,7 @@ function installDragEngine() {
     $$('.drop-hot').forEach((n) => n.classList.remove('drop-hot'));
     $$('.anchor-target').forEach((n) => n.classList.remove('anchor-target'));
     $$('.swap-target').forEach((n) => n.classList.remove('swap-target'));
-    $$('.aim-top, .aim-bottom').forEach((n) => n.classList.remove('aim-top', 'aim-bottom'));
+    $$('.aim-a, .aim-b').forEach((n) => n.classList.remove('aim-a', 'aim-b'));
   };
 
   /** What is under the pointer, ignoring the ghost that follows it. */
@@ -1096,7 +1216,7 @@ function installDragEngine() {
       drag.player = p;
       const colour = p.team ? state.teams[p.team].color : '#64748b';
       drag.ghost = el('div', 'drag-ghost',
-        `<div class="shirt-box">${shirtSVG(colour, initials(p.name))}</div>` +
+        `<div class="shirt-box">${discSVG(colour, GROUP_ABBR[groupOf(p.position)], initials(p.name))}</div>` +
         `<div class="plate"><div class="nm">${esc(p.name)}</div><div class="ps"></div></div>`);
       document.body.appendChild(drag.ghost);
       drag.src.classList.add('dragging');
@@ -1127,9 +1247,9 @@ function installDragEngine() {
     if (target.dataset.drop === 'pitch') {
       // Which half you are over is the side they join; their position decides
       // where they stand, so highlight that slot rather than a drop point.
-      const team = halfUnder(target, e.clientY);
+      const team = halfUnder(target, e);
       tag.textContent = `→ ${state.teams[team].name}`;
-      target.classList.add(team === 'A' ? 'aim-top' : 'aim-bottom');
+      target.classList.add(team === 'A' ? 'aim-a' : 'aim-b');
       target.querySelector(
         `.anchor-ghost[data-team="${team}"][data-anchor="${drag.player.position}"]`,
       )?.classList.add('anchor-target');
@@ -1153,7 +1273,7 @@ function installDragEngine() {
         if (canSwap(playerById(selectedId), playerById(d.id))) swapPlayers(selectedId, d.id);
         else {
           const target = e.target?.closest?.('[data-drop]') ?? null;
-          if (target) dropOn(selectedId, target, e.clientY);
+          if (target) dropOn(selectedId, target, e);
         }
         selectedId = null;
       } else {
@@ -1170,7 +1290,7 @@ function installDragEngine() {
     if (swap) { swapPlayers(d.id, swap.id); return; }
 
     const target = hitTest(e.clientX, e.clientY);
-    if (target) dropOn(d.id, target, e.clientY);
+    if (target) dropOn(d.id, target, e);
     else render();                        // dropped nowhere: snap the marker back
   });
 
@@ -1190,7 +1310,7 @@ function installDragEngine() {
     if (!selectedId || performance.now() - handledUpAt < 400) return;
     const target = e.target?.closest?.('[data-drop]') ?? null;
     if (!target || target.dataset.player) return;
-    dropOn(selectedId, target, e.clientY);
+    dropOn(selectedId, target, e);
     selectedId = null;
     render();
   });
@@ -1226,18 +1346,22 @@ function installDragEngine() {
 
 /**
  * Where a player is dropped decides their side, never their spot. Both teams
- * share one pitch now, so the half you release over is the side they join.
+ * share one pitch, so the half you release over is the side they join — the top
+ * and bottom of a portrait pitch, the left and right of a landscape one.
  */
-function halfUnder(pitchEl, clientY) {
+function halfUnder(pitchEl, at) {
   const r = pitchEl.getBoundingClientRect();
-  return Number.isFinite(clientY) && clientY > r.top + r.height / 2 ? 'B' : 'A';
+  const wide = pitchView === 'horizontal';
+  const along = wide ? at?.clientX : at?.clientY;
+  const middle = wide ? r.left + r.width / 2 : r.top + r.height / 2;
+  return Number.isFinite(along) && along > middle ? 'B' : 'A';
 }
 
-function dropOn(playerId, target, clientY) {
+function dropOn(playerId, target, at) {
   const kind = target.dataset.drop;
   if (kind === 'pool') return send({ type: 'player:assign', id: playerId, team: null });
   if (kind === 'bench') return send({ type: 'player:assign', id: playerId, team: target.dataset.team, benched: true });
-  if (kind === 'pitch') return send({ type: 'player:assign', id: playerId, team: halfUnder(target, clientY) });
+  if (kind === 'pitch') return send({ type: 'player:assign', id: playerId, team: halfUnder(target, at) });
 }
 
 /** Two players are worth trading only if they are not already in the same place. */
@@ -1379,11 +1503,12 @@ function downloadPng() {
 
   const W = 900;
   const META_H = 46;
-  const HEAD_H = 96;
+  const HEAD_H = 104;
   const PITCH_H = 1300;
+  const LEGEND_H = 84;
   const benchRows = [top, bottom].filter((t) => t.bench.length).length;
-  const FOOT_H = benchRows ? 16 + benchRows * 30 : 18;
-  const H = META_H + HEAD_H + PITCH_H + FOOT_H;
+  const FOOT_H = benchRows ? 16 + benchRows * 30 : 12;
+  const H = META_H + HEAD_H + PITCH_H + LEGEND_H + FOOT_H;
 
   const c = document.createElement('canvas');
   c.width = W * PNG_SCALE;
@@ -1408,27 +1533,24 @@ function downloadPng() {
   const py = META_H + HEAD_H;
   drawFullPitch(g, 16, py, W - 32, PITCH_H);
 
-  // ── shirt numbers run down the image, 1 at the top goal
+  // ── each side numbered from its own keeper out, as the board shows it
   const placed = [];
   for (const [t, onTop] of [[top, true], [bottom, false]]) {
+    const numbers = numberSpots(t.spots);
     for (const spot of t.spots) {
-      placed.push({ t, spot, at: combinedPoint(spot, onTop) });
+      placed.push({ t, spot, at: combinedPoint(spot, onTop), numbers });
     }
   }
   placed.sort((p, q) => p.at.y - q.at.y || p.at.x - q.at.x);
 
-  let shirt = 1;
   const px = 16;
   const pw = W - 32;
-  for (const entry of placed) {
-    entry.number = shirt;
-    shirt += entry.spot.players.length;
-  }
   for (const entry of placed) {
     drawPlayerSpot(g, entry, px, py, pw, PITCH_H);
   }
 
-  drawBench(g, 16, py + PITCH_H + 6, W - 32, [top, bottom]);
+  drawLegend(g, 16, py + PITCH_H + 12, W - 32, LEGEND_H - 18, a);
+  drawBench(g, 16, py + PITCH_H + LEGEND_H, W - 32, [top, bottom]);
 
   c.toBlob((blob) => {
     const url = URL.createObjectURL(blob);
@@ -1441,67 +1563,170 @@ function downloadPng() {
   }, 'image/png');
 }
 
-/** The header: each side's kit and name, with a VS badge between them. */
+/** The header: a crest, name and formation each side of a lit VS badge. */
 function drawVersusBar(g, x, y, w, h, top, bottom) {
-  const r = h / 2;
+  const cy = y + h / 2;
   g.save();
-  roundRect(g, x, y, w, h, r);
+  roundRect(g, x, y, w, h, 14);
   g.clip();
-
-  for (const [i, t] of [top, bottom].entries()) {
-    g.fillStyle = t.team.color;
-    g.fillRect(x + (i * w) / 2, y, w / 2, h);
-  }
+  const back = g.createLinearGradient(0, y, 0, y + h);
+  back.addColorStop(0, '#16203a');
+  back.addColorStop(1, '#0b1220');
+  g.fillStyle = back;
+  g.fillRect(x, y, w, h);
   g.restore();
-  g.strokeStyle = 'rgba(255,255,255,.18)';
+  g.strokeStyle = 'rgba(160,190,255,.28)';
   g.lineWidth = 1.5;
-  roundRect(g, x, y, w, h, r);
+  roundRect(g, x, y, w, h, 14);
   g.stroke();
 
   for (const [i, t] of [top, bottom].entries()) {
-    const half = x + (i * w) / 2;
-    const ink = textOn(t.team.color);
-    drawShirtIcon(g, half + (i === 0 ? 30 : w / 2 - 74), y + h / 2 - 22, 44, t.team.color, ink);
-    g.fillStyle = ink;
-    g.font = '800 26px "Segoe UI", system-ui, sans-serif';
-    g.textAlign = i === 0 ? 'left' : 'right';
-    const label = `TEAM ${t.team.name.toUpperCase()}`;
-    g.fillText(clip(g, label, w / 2 - 120), i === 0 ? half + 86 : half + w / 2 - 86, y + h / 2 + 9);
+    const left = i === 0;
+    const crestX = left ? x + 26 : x + w - 26 - 42;
+    drawCrest(g, crestX, cy - 23, 42, t.team.color);
+
+    const textX = left ? crestX + 58 : crestX - 16;
+    g.textAlign = left ? 'left' : 'right';
+    g.fillStyle = '#ffffff';
+    g.font = '800 28px "Segoe UI", system-ui, sans-serif';
+    g.fillText(clip(g, t.team.name.toUpperCase(), w / 2 - 150), textX, cy - 1);
+    g.fillStyle = '#93a2c4';
+    g.font = '600 17px "Segoe UI", system-ui, sans-serif';
+    g.fillText(`${t.formation.name}  ·  ${t.playing.length}v${t.playing.length}`, textX, cy + 23);
   }
 
-  // VS badge, straddling the join
+  // VS badge, centred and lit
+  const bw = 108;
+  const bh = 44;
   const cx = x + w / 2;
-  const cy = y + h / 2;
-  g.beginPath();
-  g.arc(cx, cy, r - 4, 0, Math.PI * 2);
-  g.fillStyle = '#0b1220';
+  const glow = g.createRadialGradient(cx, cy - bh / 2, 4, cx, cy, bw / 2);
+  glow.addColorStop(0, '#22304f');
+  glow.addColorStop(1, '#0b1220');
+  g.fillStyle = glow;
+  roundRect(g, cx - bw / 2, cy - bh / 2, bw, bh, bh / 2);
   g.fill();
-  g.strokeStyle = 'rgba(255,255,255,.35)';
+  g.strokeStyle = 'rgba(160,190,255,.5)';
   g.lineWidth = 2;
   g.stroke();
-  g.fillStyle = '#ffffff';
-  g.font = '800 22px "Segoe UI", system-ui, sans-serif';
+  g.fillStyle = '#dfe8ff';
+  g.font = '900 22px "Segoe UI", system-ui, sans-serif';
   g.textAlign = 'center';
   g.fillText('VS', cx, cy + 8);
 }
 
-function drawShirtIcon(g, x, y, size, color, ink) {
-  const s = size / 48;
+/** A team crest: a shield in the kit colour. */
+function drawCrest(g, x, y, size, color) {
+  const s = size / 32;
   g.save();
   g.translate(x, y);
   g.scale(s, s);
   g.beginPath();
-  g.moveTo(12, 7); g.lineTo(18.5, 4);
-  g.quadraticCurveTo(24, 8.5, 29.5, 4);
-  g.lineTo(36, 7); g.lineTo(45, 13.5); g.lineTo(39.5, 20.5); g.lineTo(36.5, 18);
-  g.lineTo(36.5, 44); g.lineTo(11.5, 44); g.lineTo(11.5, 18); g.lineTo(8.5, 20.5);
-  g.lineTo(3, 13.5); g.closePath();
+  g.moveTo(16, 1.5); g.lineTo(30, 6); g.lineTo(30, 19);
+  g.quadraticCurveTo(30, 29, 16, 34.5);
+  g.quadraticCurveTo(2, 29, 2, 19); g.lineTo(2, 6);
+  g.closePath();
   g.fillStyle = color;
   g.fill();
-  g.strokeStyle = ink === '#ffffff' ? 'rgba(255,255,255,.75)' : 'rgba(15,23,42,.65)';
+  g.strokeStyle = outlineOn(color);
   g.lineWidth = 2;
+  g.lineJoin = 'round';
   g.stroke();
   g.restore();
+}
+
+/** The key under the pitch: kits, what the badges mean, and how many played. */
+function drawLegend(g, x, y, w, h, a) {
+  const panel = (bx, bw) => {
+    g.fillStyle = '#121b30';
+    roundRect(g, bx, y, bw, h, 12);
+    g.fill();
+    g.strokeStyle = 'rgba(255,255,255,.10)';
+    g.lineWidth = 1.5;
+    g.stroke();
+  };
+
+  const kitW = w * 0.30;
+  const countW = w * 0.22;
+  const keyW = w - kitW - countW - 24;
+
+  panel(x, kitW);
+  g.textAlign = 'left';
+  for (const [i, id] of ['A', 'B'].entries()) {
+    const t = a.teams[id].team;
+    const ky = y + 25 + i * 30;
+    g.beginPath();
+    g.arc(x + 26, ky - 5, 9, 0, Math.PI * 2);
+    g.fillStyle = t.color;
+    g.fill();
+    g.strokeStyle = outlineOn(t.color);
+    g.lineWidth = 2;
+    g.stroke();
+    g.fillStyle = '#e7edfb';
+    g.font = '700 16px "Segoe UI", system-ui, sans-serif';
+    g.fillText(clip(g, t.name.toUpperCase(), kitW - 60), x + 44, ky);
+  }
+
+  const kx = x + kitW + 12;
+  panel(kx, keyW);
+  for (const [i, gr] of GROUPS.entries()) {
+    const col = i % 2;
+    const row = (i - col) / 2;
+    const bx = kx + 16 + col * (keyW / 2 - 8);
+    const by = y + 12 + row * 30;
+    g.fillStyle = '#1c2740';
+    roundRect(g, bx, by, 44, 22, 6);
+    g.fill();
+    g.fillStyle = '#e7edfb';
+    g.font = '800 13px "Segoe UI", system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText(GROUP_ABBR[gr], bx + 22, by + 16);
+    g.textAlign = 'left';
+    g.fillStyle = '#93a2c4';
+    g.font = '600 13px "Segoe UI", system-ui, sans-serif';
+    g.fillText(GROUP_LABEL[gr].replace(/s$/, '').toUpperCase(), bx + 52, by + 16);
+  }
+
+  const cx2 = x + w - countW;
+  panel(cx2, countW);
+  const playing = a.teams.A.playing.length + a.teams.B.playing.length;
+  g.textAlign = 'center';
+  g.fillStyle = '#ffffff';
+  g.font = '800 20px "Segoe UI", system-ui, sans-serif';
+  g.fillText(`${playing} PLAYERS`, cx2 + countW / 2, y + 30);
+  g.fillStyle = '#93a2c4';
+  g.font = '600 15px "Segoe UI", system-ui, sans-serif';
+  g.fillText(`${a.teams.A.playing.length} v ${a.teams.B.playing.length}`, cx2 + countW / 2, y + 52);
+}
+
+/**
+ * Grass grain: fine noise, drawn once into a small tile and then repeated.
+ *
+ * Flat colour is what makes a drawn pitch look like a diagram. The blades are
+ * squashed horizontally so they lie the same way rather than looking like
+ * static, and the tile is cached because it is the same for every export.
+ */
+let grassTile = null;
+function grassPattern(g) {
+  if (!grassTile) {
+    const size = 120;
+    const t = document.createElement('canvas');
+    t.width = size;
+    t.height = size;
+    const tg = t.getContext('2d');
+    const img = tg.createImageData(size, size);
+    for (let py = 0; py < size; py++) {
+      for (let pxi = 0; pxi < size; pxi++) {
+        // Blades are three pixels wide, so neighbouring columns share a value.
+        const seed = Math.random() * 0.55 + Math.random() * 0.45;
+        const i = (py * size + pxi) * 4;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = seed > 0.5 ? 255 : 0;
+        img.data[i + 3] = Math.round(Math.abs(seed - 0.5) * 46);
+      }
+    }
+    tg.putImageData(img, 0, 0);
+    grassTile = t;
+  }
+  return g.createPattern(grassTile, 'repeat');
 }
 
 /**
@@ -1517,19 +1742,23 @@ function drawFullPitch(g, x, y, w, h) {
   roundRect(g, x, y, w, h, 12);
   g.clip();
 
-  const turf = g.createLinearGradient(0, y, 0, y + h);
-  turf.addColorStop(0, '#41a457');
-  turf.addColorStop(0.5, '#379a4c');
-  turf.addColorStop(1, '#41a457');
+  const turf = g.createLinearGradient(x, y, x + w, y + h);
+  turf.addColorStop(0, '#4aab5d');
+  turf.addColorStop(0.55, '#37974b');
+  turf.addColorStop(1, '#2f8b43');
   g.fillStyle = turf;
   g.fillRect(x, y, w, h);
 
-  const bands = 16;
-  const bandH = h / bands;
+  // Stripes run the width of the pitch, the way a mower crosses it.
+  const bands = 12;
+  const bandW = w / bands;
   for (let i = 0; i < bands; i++) {
-    g.fillStyle = i % 2 ? 'rgba(255, 255, 255, .055)' : 'rgba(0, 40, 12, .055)';
-    g.fillRect(x, y + bandH * i, w, bandH + 0.5);
+    g.fillStyle = i % 2 ? 'rgba(255, 255, 255, .075)' : 'rgba(0, 40, 12, .075)';
+    g.fillRect(x + bandW * i, y, bandW + 0.5, h);
   }
+
+  g.fillStyle = grassPattern(g);
+  g.fillRect(x, y, w, h);
 
   const vignette = g.createRadialGradient(
     x + w / 2, y + h / 2, Math.min(w, h) * 0.25,
@@ -1668,20 +1897,32 @@ function drawPlayerSpot(g, entry, px, py, pw, ph) {
   const cx = px + (at.x / 100) * pw;
   const cy = py + insetTop + (at.y / 100) * (ph - insetTop - insetBottom);
 
+  const group = GROUP_ABBR[groupOf(spot.pos)];
+  const ink = textOn(t.team.color);
+  const faint = isLight(t.team.color) ? 'rgba(15,23,42,.62)' : 'rgba(255,255,255,.72)';
+
   spot.players.forEach((p, i) => {
     const ox = cx + (i - (spot.players.length - 1) / 2) * 40;
+    g.save();
+    g.shadowColor = 'rgba(0,0,0,.45)';
+    g.shadowBlur = 8;
+    g.shadowOffsetY = 3;
     g.beginPath();
     g.arc(ox, cy, R, 0, Math.PI * 2);
     g.fillStyle = t.team.color;
     g.fill();
+    g.restore();
     g.lineWidth = clash ? 5 : 3;
-    g.strokeStyle = clash ? '#ffc247' : 'rgba(255,255,255,.9)';
+    g.strokeStyle = clash ? '#ffc247' : outlineOn(t.team.color);
     g.stroke();
 
-    g.fillStyle = textOn(t.team.color);
-    g.font = '800 30px "Segoe UI", system-ui, sans-serif';
     g.textAlign = 'center';
-    g.fillText(String(entry.number + i), ox, cy + 11);
+    g.fillStyle = faint;
+    g.font = '800 15px "Segoe UI", system-ui, sans-serif';
+    g.fillText(group, ox, cy - 5);
+    g.fillStyle = ink;
+    g.font = '800 26px "Segoe UI", system-ui, sans-serif';
+    g.fillText(String(entry.numbers.get(p.id)), ox, cy + 20);
   });
 
   // name plate — the thing people actually read
@@ -1693,16 +1934,25 @@ function drawPlayerSpot(g, entry, px, py, pw, ph) {
     g.font = '700 16px "Segoe UI", system-ui, sans-serif';
     const posW = g.measureText(spot.pos).width;
 
-    const padX = 14;
+    const padX = 16;
     const gapX = 9;
     const boxW = Math.min(nameW + posW + gapX + padX * 2, pw * 0.30);
     const boxH = 34;
 
-    g.fillStyle = clash ? 'rgba(74, 50, 0, .92)' : 'rgba(8, 18, 12, .82)';
-    roundRect(g, cx - boxW / 2, ny, boxW, boxH, 8);
+    // A light pill, as on the board: dark text on white outreads white on grass.
+    g.save();
+    g.shadowColor = 'rgba(0,0,0,.4)';
+    g.shadowBlur = 6;
+    g.shadowOffsetY = 2;
+    const pill = g.createLinearGradient(0, ny, 0, ny + boxH);
+    pill.addColorStop(0, clash ? '#fff6e0' : '#ffffff');
+    pill.addColorStop(1, clash ? '#ffe9b8' : '#e8edf6');
+    g.fillStyle = pill;
+    roundRect(g, cx - boxW / 2, ny, boxW, boxH, boxH / 2);
     g.fill();
+    g.restore();
     if (clash) {
-      g.strokeStyle = '#ffc247';
+      g.strokeStyle = '#c98a00';
       g.lineWidth = 2;
       g.stroke();
     }
@@ -1714,10 +1964,10 @@ function drawPlayerSpot(g, entry, px, py, pw, ph) {
     const startX = cx - (shownW + gapX + posW) / 2;
 
     g.textAlign = 'left';
-    g.fillStyle = '#ffffff';
+    g.fillStyle = '#0d1526';
     g.fillText(shownName, startX, ny + 23);
     g.font = '700 16px "Segoe UI", system-ui, sans-serif';
-    g.fillStyle = clash ? '#ffc247' : 'rgba(255,255,255,.55)';
+    g.fillStyle = clash ? '#8a5c00' : '#5b678a';
     g.fillText(spot.pos, startX + shownW + gapX, ny + 23);
 
     ny += boxH + 5;

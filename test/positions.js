@@ -4,7 +4,7 @@
 
 import {
   FORMATIONS, formationOf, POSITIONS, anchorCounts, layoutTeam, missingPositions,
-  groupOf, familyOf, FAMILY_LABEL, DEFAULT_FORMATION,
+  groupOf, familyOf, FAMILY_LABEL, DEFAULT_FORMATION, combinedPoint, numberSpots,
 } from '../public/formations.js';
 
 const results = [];
@@ -134,6 +134,73 @@ ok(`all ${Object.keys(FORMATIONS).length} formations are well formed`, sane, pro
 
 ok('every position has a home on the pitch',
   Object.values(POSITIONS).every((p) => p.home && p.home.x >= 5 && p.home.x <= 95 && p.home.y >= 5 && p.home.y <= 95));
+
+/* ── the shared pitch, portrait and landscape ─────────────────────────── */
+// Whichever way round the pitch is drawn, both sides must land inside their own
+// half, keep their keeper at their own end, and keep their wide players on the
+// flank the position names them for.
+for (const view of ['vertical', 'horizontal']) {
+  const along = (pt) => (view === 'horizontal' ? pt.x : pt.y);
+  const across = (pt) => (view === 'horizontal' ? pt.y : pt.x);
+
+  let inHalf = true;
+  let keepersHome = true;
+  let onPitch = true;
+  for (const [, f] of Object.entries(FORMATIONS)) {
+    for (const anchor of f.anchors) {
+      const a = combinedPoint(anchor, true, view);
+      const b = combinedPoint(anchor, false, view);
+      if (along(a) > 50 || along(b) < 50) inHalf = false;
+      for (const pt of [a, b]) {
+        if (pt.x < 0 || pt.x > 100 || pt.y < 0 || pt.y > 100) onPitch = false;
+      }
+      if (anchor.pos === 'GK' && (along(a) > 12 || along(b) < 88)) keepersHome = false;
+    }
+  }
+  ok(`${view}: neither side strays out of its own half`, inHalf);
+  ok(`${view}: every spot lands on the pitch`, onPitch);
+  ok(`${view}: each keeper stands at their own end`, keepersHome);
+
+  // A team's left wing and the opposition's left wing face each other across
+  // the halfway line, so they sit on opposite flanks of the picture.
+  const lw = { pos: 'LW', x: 14, y: 26 };
+  ok(`${view}: the two sides' left flanks are on opposite sides`,
+    (across(combinedPoint(lw, true, view)) - 50) * (across(combinedPoint(lw, false, view)) - 50) < 0);
+}
+
+ok('the default view is the portrait one',
+  JSON.stringify(combinedPoint({ x: 20, y: 70 }, true))
+  === JSON.stringify(combinedPoint({ x: 20, y: 70 }, true, 'vertical')));
+
+/* ── squad numbers ─────────────────────────────────────────────────────── */
+{
+  const squad = ['GK', 'LD', 'CB', 'RD', 'LM', 'CM', 'RM', 'ST'].map((c, i) => player(`N${i}`, c));
+  const spots = lay(formationOf('8:3-3-1'), squad);
+  const numbers = numberSpots(spots);
+  const keeper = squad.find((p) => p.position === 'GK');
+  const striker = squad.find((p) => p.position === 'ST');
+
+  ok('the keeper wears 1', numbers.get(keeper.id) === 1);
+  ok('the furthest forward wears the highest number',
+    numbers.get(striker.id) === Math.max(...[...numbers.values()]));
+  ok('every player gets a number', [...numbers.keys()].length === squad.length);
+  ok('no two players share a number', new Set(numbers.values()).size === squad.length);
+
+  // Two players stacked on one slot still take a number each.
+  const crowded = [...squad, player('Nx', 'CB')];
+  const stacked = numberSpots(lay(formationOf('8:3-3-1'), crowded));
+  ok('a clash does not cost anybody their number',
+    new Set(stacked.values()).size === crowded.length);
+
+  // The same squad in a different formation keeps the keeper at 1 and hands out
+  // a full set, so switching formation cannot leave a gap or a duplicate.
+  let stable = true;
+  for (const [, f] of Object.entries(FORMATIONS)) {
+    const ns = numberSpots(lay(f, squad));
+    if (ns.get(keeper.id) !== 1 || new Set(ns.values()).size !== squad.length) stable = false;
+  }
+  ok('every formation numbers the same squad cleanly', stable);
+}
 
 const failed = results.filter((r) => !r).length;
 console.log(`\n${results.length - failed}/${results.length} checks passed`);

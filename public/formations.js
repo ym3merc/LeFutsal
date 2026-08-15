@@ -57,6 +57,10 @@ export const GROUP_LABEL = {
   goalkeeper: 'Goalkeepers', defender: 'Defenders',
   midfielder: 'Midfielders', forward: 'Forwards',
 };
+/** What goes on the badge above a shirt number. */
+export const GROUP_ABBR = {
+  goalkeeper: 'GK', defender: 'DEF', midfielder: 'MID', forward: 'FWD',
+};
 
 export const groupOf = (code) => POSITIONS[code]?.group ?? 'midfielder';
 export const labelOf = (code) => POSITIONS[code]?.label ?? code;
@@ -226,16 +230,44 @@ export function layoutTeam(formation, players) {
  * Where a spot sits on a pitch shared by both sides, as a percentage of it.
  *
  * A formation is written from its own team's point of view: y=90 is their own
- * goal, y=20 is the opposition's. The side defending the top of the picture
- * attacks downward, so its coordinates are flipped — and with them its left and
- * right, which is why x is mirrored as well.
+ * goal, y=20 is the opposition's. Team A always defends the near end — the top
+ * of a portrait pitch, the left of a landscape one — so its coordinates are
+ * turned to face the other way.
  *
- * Used by the board and by the exported image, so the two always agree.
+ * Left and right turn with the team. A side attacking downward has its own left
+ * on the right of the picture; a side attacking rightward has it at the top.
+ * Getting that wrong would put every wide player on the wrong flank, so each
+ * case mirrors the lateral axis to suit.
+ *
+ * Used by the board in both orientations and by the exported image, so all
+ * three always agree.
  */
-export function combinedPoint(spot, onTop) {
+export function combinedPoint(spot, onTop, orientation = 'vertical') {
+  if (orientation === 'horizontal') {
+    return onTop
+      ? { x: (100 - spot.y) / 2, y: spot.x }          // left half, attacking right
+      : { x: 50 + spot.y / 2, y: 100 - spot.x };      // right half, attacking left
+  }
   return onTop
-    ? { x: 100 - spot.x, y: (100 - spot.y) / 2 }
-    : { x: spot.x, y: 50 + spot.y / 2 };
+    ? { x: 100 - spot.x, y: (100 - spot.y) / 2 }      // top half, attacking down
+    : { x: spot.x, y: 50 + spot.y / 2 };              // bottom half, attacking up
+}
+
+/**
+ * Squad numbers, given out per side from the back: the keeper is 1, then out
+ * through the defence to the forwards. Numbering by depth rather than by where
+ * a marker lands means the numbers survive a change of formation or of view.
+ */
+export function numberSpots(spots) {
+  const order = [...spots].sort((m, n) => n.y - m.y || m.x - n.x);
+  const numbers = new Map();
+  let next = 1;
+  for (const spot of order) {
+    // Players sharing a slot are a clash, not one player: each still gets a
+    // number of their own, or the pair would be indistinguishable on the sheet.
+    for (const p of spot.players) numbers.set(p.id, next++);
+  }
+  return numbers;
 }
 
 /** Slots the formation asks for that nobody on this side is covering. */

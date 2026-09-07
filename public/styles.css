@@ -915,3 +915,93 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .pitch.combined.tight .slot .plate .ps { font-size: 9.5px; }
 .pitch.combined .slot.stack .plate { margin-top: 0; border-radius: 6px; }
 .pitch.combined .shirt-box { filter: drop-shadow(0 3px 5px rgba(0, 0, 0, .5)); }
+
+/* ══════════════════════════════════════════════════════════ FPL dashboard */
+.fpl-view { flex: 1; overflow-y: auto; padding: 16px; min-height: 0; }
+.fpl-wrap { display: flex; flex-direction: column; gap: 20px; max-width: 1180px; margin: 0 auto; }
+.fpl-empty { color: var(--text-faint); font-size: 13px; padding: 30px; text-align: center; }
+
+.fpl-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 20px; }
+.fpl-head h2 { margin: 0; font-size: 20px; letter-spacing: -.3px; }
+.fpl-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--text-dim); }
+.fpl-deadline {
+  font-size: 12.5px; font-weight: 700; padding: 7px 12px; border-radius: 10px;
+  background: rgba(255, 194, 71, .12); border: 1px solid rgba(255, 194, 71, .32);
+  color: var(--warn); white-space: nowrap;
+}
+
+.fpl-section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px 16px; }
+.fpl-section h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--text-dim); }
+.fpl-section .fpl-sub { margin: 3px 0 12px; }
+.fpl-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+
+/* team form ladder — reuses the .bar meter already defined for role balance */
+.fpl-teams-head, .fpl-team-row {
+  display: grid; grid-template-columns: 26px 1fr 140px 130px 130px; gap: 10px; align-items: center;
+}
+.fpl-teams-head {
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--text-faint);
+  padding: 0 8px 6px;
+}
+.fpl-team-row { padding: 6px 8px; border-radius: 8px; font-size: 12.5px; }
+.fpl-team-row:nth-child(odd) { background: var(--panel-2); }
+.fpl-team-rank { color: var(--text-faint); font-weight: 700; font-size: 11px; }
+.fpl-team-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fpl-team-row .bar i { background: var(--accent); }
+.fpl-team-row .bar span { color: var(--accent-ink); font-size: 10.5px; }
+.fpl-team-fx { display: flex; gap: 4px; flex-wrap: wrap; }
+
+.fpl-fx {
+  display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; font-weight: 700;
+  padding: 2px 6px; border-radius: 6px; color: #08111f; white-space: nowrap;
+}
+.fpl-fx i { font-style: normal; opacity: .75; }
+.fpl-fx-1 { background: #37d67a; }
+.fpl-fx-2 { background: #8fe3ac; }
+.fpl-fx-3 { background: #ffc247; }
+.fpl-fx-4 { background: #ff9a52; }
+.fpl-fx-5 { background: #ff5c72; color: #fff; }
+.fpl-fx-blank { background: var(--panel-2); color: var(--text-faint); }
+
+/* pick tables */
+.fpl-pos-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+.fpl-pos-card h4 { margin: 0 0 8px; font-size: 12px; color: var(--text); }
+.scrollx { overflow-x: auto; }
+.fpl-table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.fpl-table th, .fpl-table td { padding: 6px 8px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.fpl-table th { font-size: 10px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-faint); font-weight: 700; }
+.fpl-table td.n, .fpl-table th.n { text-align: right; font-variant-numeric: tabular-nums; }
+.fpl-table .fpl-pl { font-weight: 700; }
+.fpl-table .fpl-tm { color: var(--text-dim); font-size: 11px; }
+.fpl-table .fpl-total { font-weight: 800; color: var(--accent); }
+.fpl-table tbody tr:last-child td { border-bottom: 0; }
+
+.fpl-conf { font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
+.fpl-conf-high { background: rgba(55, 214, 122, .16); color: var(--accent); }
+.fpl-conf-mid { background: rgba(255, 194, 71, .16); color: var(--warn); }
+.fpl-conf-low { background: rgba(255, 92, 114, .16); color: var(--danger); }
+
+.fpl-status {
+  display: inline-block; font-size: 9.5px; font-weight: 800; text-transform: uppercase;
+  letter-spacing: .4px; padding: 1px 6px; border-radius: 6px; margin-left: 4px;
+  background: rgba(255, 92, 114, .16); color: var(--danger); vertical-align: middle;
+}
+.fpl-status-d { background: rgba(255, 194, 71, .16); color: var(--warn); }
+
+/* injury watch */
+.fpl-injuries { display: flex; flex-direction: column; gap: 6px; }
+.fpl-injury {
+  display: grid; grid-template-columns: 90px 1fr 60px 1fr 90px; gap: 10px; align-items: center;
+  padding: 6px 8px; border-radius: 8px; background: var(--panel-2); font-size: 12px;
+}
+.fpl-injury-news { color: var(--text-dim); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.fpl-note { margin: 0; font-size: 11px; color: var(--text-faint); line-height: 1.5; }
+.fpl-note a { color: var(--text-dim); }
+
+@media (max-width: 720px) {
+  .fpl-cols { grid-template-columns: 1fr; }
+  .fpl-teams-head, .fpl-team-row { grid-template-columns: 20px 1fr 90px; }
+  .fpl-teams-head span:nth-child(4), .fpl-teams-head span:nth-child(5), .fpl-team-fx { display: none; }
+  .fpl-injury { grid-template-columns: 1fr; }
+}

@@ -5,6 +5,7 @@ import {
 } from './formations.js';
 import { TEAM_COLORS, textOn, outlineOn, isLight, colorName } from './teams.js';
 import { createMusingDeck } from './facts.js';
+import { renderFplDashboard } from './fpldashboard.js';
 
 /* ═══════════════════════════════════════════════════════════════ helpers */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -108,6 +109,7 @@ function connect() {
   // Kept out of `render`: the outside world arriving must never redraw the board
   // under somebody mid-drag, and a bad feed must not be able to blank the sheet.
   socket.on('feeds', (f) => { try { renderFeeds(f); } catch (err) { console.warn('[feeds]', err); } });
+  socket.on('fpl', (f) => { try { renderFplDashboard(f); } catch (err) { console.warn('[fpl]', err); } });
   socket.on('full', (d) => {
     // Tear the live wiring down first — this screen throws the app's DOM away, and
     // any handler still running would be reaching for elements that no longer exist.
@@ -193,6 +195,15 @@ function buildStaticUI() {
   }
 
   $('#btnAuto').addEventListener('click', () => send({ type: 'lineup:auto' }));
+
+  $('#tabSwitch').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tab]');
+    if (!btn) return;
+    const showFpl = btn.dataset.tab === 'fpl';
+    $$('#tabSwitch .vs-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+    $('.layout').hidden = showFpl;
+    $('#fplView').hidden = !showFpl;
+  });
 
   const menu = $('#menuSheet');
   $('#btnMenu').addEventListener('click', (e) => {

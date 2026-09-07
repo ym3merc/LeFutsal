@@ -51,6 +51,10 @@
     </div>
 
     <div class="topbar-right">
+      <div class="view-switch" id="tabSwitch">
+        <button class="vs-btn is-active" type="button" data-tab="sheet">Team Sheet</button>
+        <button class="vs-btn" type="button" data-tab="fpl">FPL Dashboard</button>
+      </div>
       <div class="presence" id="presence" title="People editing right now"></div>
       <div class="topbar-actions">
         <button class="btn btn-ghost" id="btnAuto" title="Fill empty spots by preferred position">Auto-fill</button>
@@ -137,6 +141,8 @@
       <div class="activity" id="activity"></div>
     </aside>
   </main>
+
+  <section class="fpl-view" id="fplView" hidden></section>
 
   <div class="ctx-menu" id="ctxMenu" role="menu" hidden></div>
   <div class="cursors" id="cursors" aria-hidden="true"></div>

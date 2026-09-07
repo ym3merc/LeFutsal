@@ -11,6 +11,7 @@ import { FORMATIONS, DEFAULT_FORMATION, formationOf, POSITIONS } from './public/
 import { TEAM_COLORS, isTeamColor, colorName } from './public/teams.js';
 import { createStore } from './storage.js';
 import { createFeeds } from './feeds.js';
+import { createFplBoard } from './fpl.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, 'data');
@@ -780,7 +781,9 @@ io.on('connection', (socket) => {
   socket.emit('welcome', { user: { id: user.uid, name: user.name, color: user.color, role: user.role }, max: MAX_USERS });
   socket.emit('state', state);
   socket.emit('feeds', feeds.snapshot());
+  socket.emit('fpl', fplBoard.snapshot());
   feeds.wake();                 // first one in gets the news fetched for them
+  fplBoard.wake();
   broadcastPresence();
 
   socket.on('op', (op, ack) => {
@@ -854,6 +857,17 @@ const feeds = createFeeds({
   onUpdate: () => io.emit('feeds', feeds.snapshot()),
 });
 
+/**
+ * The FPL dashboard: player and team projections for the next two gameweeks,
+ * built from the public Fantasy Premier League API. General advice, not tied
+ * to anyone's squad, so — like `feeds` — it is fetched once here and fanned
+ * out over the socket everyone is already on.
+ */
+const fplBoard = createFplBoard({
+  isWatched: () => online.size > 0,
+  onUpdate: () => io.emit('fpl', fplBoard.snapshot()),
+});
+
 server.listen(PORT, () => {
   const line = '─'.repeat(52);
   console.log(`\n${line}`);
@@ -879,4 +893,5 @@ server.listen(PORT, () => {
   // After the board is serving, never before: the outside world is the least
   // important thing here and must not hold up what people came for.
   feeds.start();
+  fplBoard.start();
 });

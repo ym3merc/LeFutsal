@@ -1,7 +1,7 @@
 import {
   FORMATIONS, POSITIONS, POSITION_CODES, GROUPS, GROUP_LABEL, GROUP_ABBR,
   formationOf, groupOf, labelOf, anchorCounts, layoutTeam, combinedPoint, numberSpots,
-  familyOf, FAMILY_LABEL,
+  familyOf, FAMILY_LABEL, pitchMarkings,
 } from './formations.js';
 import { TEAM_COLORS, textOn, outlineOn, isLight, colorName } from './teams.js';
 import { createMusingDeck } from './facts.js';
@@ -898,99 +898,6 @@ function renderLegend(node, a) {
     `<div class="legend-group legend-count">` +
       `<b>${playing} player${playing === 1 ? '' : 's'}</b>` +
       `<span>${a.teams.A.playing.length} v ${a.teams.B.playing.length}</span></div>`;
-}
-
-/**
- * A full pitch: both goals, both boxes, halfway line.
- *
- * Written once for a pitch 68 wide and 104 long, then turned by the `view` — a
- * portrait pitch draws it as-is, a landscape one rotates the whole group a
- * quarter turn. One set of markings for both orientations means the two views
- * can never drift apart, and the same numbers drive `drawFullPitch` in the PNG.
- */
-function pitchMarkings(view = pitchView, ratio = 104 / 68) {
-  const W = 100;                       // touchline to touchline
-  const L = Math.max(W * 1.2, W * ratio);   // goal line to goal line
-  const u = (n) => +(W * n).toFixed(2);     // everything is sized off the width
-
-  const m = u(0.035);                  // grass outside the boundary
-  const px = m;
-  const py = m;
-  const pw = W - m * 2;
-  const ph = L - m * 2;
-  const cx = W / 2;
-  const cy = L / 2;
-
-  const circle = u(0.135);
-  const boxW = u(0.60);
-  const boxD = u(0.24);
-  const sixW = u(0.27);
-  const sixD = u(0.08);
-  const spot = u(0.16);
-  const corner = u(0.04);
-
-  const end = (goalY, dir) => {
-    const boxEdge = goalY + dir * boxD;
-    const spotY = goalY + dir * spot;
-    // the D, drawn only where it reaches past the penalty area
-    const dx = Math.sqrt(Math.max(0, circle * circle - (boxEdge - spotY) ** 2));
-    return `
-      <rect x="${cx - boxW / 2}" y="${dir > 0 ? goalY : goalY - boxD}" width="${boxW}" height="${boxD}" />
-      <rect x="${cx - sixW / 2}" y="${dir > 0 ? goalY : goalY - sixD}" width="${sixW}" height="${sixD}" />
-      <circle cx="${cx}" cy="${spotY}" r="${u(0.007)}" fill="var(--pitch-line)" stroke="none" />
-      <path d="M${(cx - dx).toFixed(2)} ${boxEdge.toFixed(2)}
-               A ${circle} ${circle} 0 0 ${dir > 0 ? 0 : 1} ${(cx + dx).toFixed(2)} ${boxEdge.toFixed(2)}" />
-      <path d="M${px} ${(goalY + dir * corner).toFixed(2)}
-               A ${corner} ${corner} 0 0 ${dir > 0 ? 0 : 1} ${(px + corner).toFixed(2)} ${goalY}" />
-      <path d="M${(px + pw - corner).toFixed(2)} ${goalY}
-               A ${corner} ${corner} 0 0 ${dir > 0 ? 0 : 1} ${(px + pw).toFixed(2)} ${(goalY + dir * corner).toFixed(2)}" />`;
-  };
-
-  const wide = view === 'horizontal';
-  // (x, y) → (y, W − x): the near end, where team A defends, becomes the left.
-  const box = wide
-    ? { viewBox: `0 0 ${L} ${W}`, transform: `translate(0 ${W}) rotate(-90)` }
-    : { viewBox: `0 0 ${W} ${L}`, transform: '' };
-
-  return `<svg class="markings" viewBox="${box.viewBox}" preserveAspectRatio="none" aria-hidden="true">
-    <g transform="${box.transform}">
-      <g fill="none" stroke="var(--pitch-line)" stroke-width="${u(0.005)}" stroke-linejoin="round">
-        <rect x="${px}" y="${py}" width="${pw}" height="${ph}" />
-        <line x1="${px}" y1="${cy}" x2="${px + pw}" y2="${cy}" />
-        <circle cx="${cx}" cy="${cy}" r="${circle}" />
-        <circle cx="${cx}" cy="${cy}" r="${u(0.008)}" fill="var(--pitch-line)" stroke="none" />
-        ${end(py, 1)}
-        ${end(py + ph, -1)}
-      </g>
-      ${goalMarkings(py, -1, W)}
-      ${goalMarkings(py + ph, 1, W)}
-    </g>
-  </svg>`;
-}
-
-/** One goal behind the line at `lineY`, netting first and posts over the top. */
-function goalMarkings(lineY, dir, W = 100) {
-  const w = W * 0.13;
-  const depth = W * 0.028;
-  const left = W / 2 - w / 2;
-  const top = dir < 0 ? lineY - depth : lineY;
-  const mesh = [];
-  for (let i = 1; i < 12; i++) {
-    const x = (left + (w / 12) * i).toFixed(2);
-    mesh.push(`M${x} ${top.toFixed(2)} V${(top + depth).toFixed(2)}`);
-  }
-  for (let i = 1; i < 3; i++) {
-    const y = (top + (depth / 3) * i).toFixed(2);
-    mesh.push(`M${left.toFixed(2)} ${y} H${(left + w).toFixed(2)}`);
-  }
-  const back = dir < 0 ? top : top + depth;
-  return `<g aria-hidden="true">
-    <rect x="${left.toFixed(2)}" y="${top.toFixed(2)}" width="${w.toFixed(2)}" height="${depth.toFixed(2)}"
-          fill="rgba(255,255,255,.12)" />
-    <path d="${mesh.join(' ')}" fill="none" stroke="rgba(255,255,255,.6)" stroke-width="${(W * 0.0016).toFixed(3)}" />
-    <path d="M${left.toFixed(2)} ${lineY.toFixed(2)} V${back.toFixed(2)} H${(left + w).toFixed(2)} V${lineY.toFixed(2)}"
-          fill="none" stroke="#fff" stroke-width="${(W * 0.006).toFixed(3)}" stroke-linejoin="round" />
-  </g>`;
 }
 
 /**

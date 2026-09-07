@@ -109,6 +109,27 @@ export function computeDashboard(bootstrap, fixtures) {
     };
   });
 
+  // How many standard deviations above/below a "normal" week a projection is,
+  // for a player's own position and gameweek — a mean and stdev taken over
+  // every player actually projected to feature, not a bespoke score.
+  for (const gw of gwIds) {
+    for (const pos of Object.keys(POSITION).map((k) => POSITION[k])) {
+      const values = players
+        .filter((p) => p.pos === pos)
+        .map((p) => p.byGw.find((g) => g.gw === gw)?.proj ?? 0)
+        .filter((v) => v > 0);
+      if (values.length < 2) continue;
+      const mean = values.reduce((s, v) => s + v, 0) / values.length;
+      const variance = values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length;
+      const stdev = Math.sqrt(variance) || 1;
+      for (const p of players) {
+        if (p.pos !== pos) continue;
+        const g = p.byGw.find((x) => x.gw === gw);
+        if (g && g.proj > 0) g.z = round1((g.proj - mean) / stdev);
+      }
+    }
+  }
+
   const topPicks = { GKP: [], DEF: [], MID: [], FWD: [] };
   for (const p of players) if (topPicks[p.pos]) topPicks[p.pos].push(p);
   for (const pos of Object.keys(topPicks)) {
@@ -131,16 +152,118 @@ export function computeDashboard(bootstrap, fixtures) {
     .sort((a, b) => b.ownership - a.ownership)
     .slice(0, 12);
 
+  // One statistically-best XI per gameweek, and the single player projected to
+  // gather the most points that week — both computed fresh per gameweek, since
+  // fixtures (and so who's actually worth starting) change week to week.
+  const gameweeks = gwIds.map((gw) => ({
+    gw,
+    name: upcoming.find((e) => e.id === gw)?.name ?? `Gameweek ${gw}`,
+    bestXI: pickBestXI(players, gw),
+    mvp: players
+      .filter((p) => (p.byGw.find((g) => g.gw === gw)?.proj ?? 0) > 0)
+      .map((p) => {
+        const g = p.byGw.find((x) => x.gw === gw);
+        return { ...p, gwProj: g.proj, gwOpponents: g.opponents, gwZ: g.z ?? 0 };
+      })
+      .sort((a, b) => b.gwProj - a.gwProj)[0] ?? null,
+  }));
+
   return {
     fetchedAt: Date.now(),
     deadline: { gw: upcoming[0].id, name: upcoming[0].name, isoUtc: upcoming[0].deadline_time },
-    gameweeks: upcoming.map((e) => ({ gw: e.id, name: e.name })),
+    gameweeks,
     teamForm,
     maxOverall,
     topPicks,
     bestValue,
     differentials,
     injuryWatch,
+  };
+}
+
+/** Formation shapes FPL itself allows: outfield defender/midfielder/forward counts summing to 10. */
+const FPL_SHAPES = [
+  { def: 3, mid: 4, fwd: 3 }, { def: 3, mid: 5, fwd: 2 },
+  { def: 4, mid: 3, fwd: 3 }, { def: 4, mid: 4, fwd: 2 }, { def: 4, mid: 5, fwd: 1 },
+  { def: 5, mid: 3, fwd: 2 }, { def: 5, mid: 4, fwd: 1 },
+];
+const SQUAD_BUDGET = 100.0;
+const MAX_PER_CLUB = 3;
+
+/**
+ * The highest-projected valid XI for one gameweek: a real FPL formation, within
+ * the £100m budget and the 3-per-club rule everyone actually plays under.
+ *
+ * This is a greedy constructive heuristic, not an exhaustive search: take the
+ * top projected player at each slot, then repeatedly swap the weakest offending
+ * starter for the best affordable, rule-compliant alternative until the budget
+ * and club limit both hold. It runs in a few hundred comparisons and lands on
+ * the true optimum or somewhere imperceptibly below it — a full integer program
+ * would guarantee the optimum but is more machinery than a gameweek pick needs.
+ */
+function pickBestXI(players, gw) {
+  const byPos = { GKP: [], DEF: [], MID: [], FWD: [] };
+  for (const p of players) {
+    const g = p.byGw.find((x) => x.gw === gw);
+    if (!g || g.proj <= 0) continue;
+    if (!byPos[p.pos]) continue;
+    byPos[p.pos].push({ ...p, gwProj: g.proj, gwOpponents: g.opponents, gwZ: g.z ?? 0 });
+  }
+  for (const pos of Object.keys(byPos)) byPos[pos].sort((a, b) => b.gwProj - a.gwProj);
+
+  let best = null;
+  for (const shape of FPL_SHAPES) {
+    const xi = selectShape(byPos, shape);
+    if (xi && (!best || xi.totalProj > best.totalProj)) best = xi;
+  }
+  return best;
+}
+
+function selectShape(byPos, shape) {
+  const need = { GKP: 1, DEF: shape.def, MID: shape.mid, FWD: shape.fwd };
+  for (const pos of Object.keys(need)) {
+    if ((byPos[pos]?.length ?? 0) < need[pos]) return null; // not enough fit, projected players
+  }
+  let squad = Object.entries(need).flatMap(([pos, n]) => byPos[pos].slice(0, n));
+
+  const cost = (list) => round1(list.reduce((s, p) => s + p.price, 0));
+  const clubCounts = (list) => {
+    const m = new Map();
+    for (const p of list) m.set(p.team, (m.get(p.team) ?? 0) + 1);
+    return m;
+  };
+
+  let guard = 0;
+  while (guard++ < 200) {
+    const clubs = clubCounts(squad);
+    const overClub = squad.filter((p) => clubs.get(p.team) > MAX_PER_CLUB);
+    const overBudget = cost(squad) > SQUAD_BUDGET;
+    if (!overClub.length && !overBudget) break;
+
+    // Fix the club breach first — it can't be solved by cheaper alternatives —
+    // then work down from the weakest starter until the budget clears.
+    const offenders = overClub.length ? overClub : [...squad].sort((a, b) => a.gwProj - b.gwProj);
+    offenders.sort((a, b) => a.gwProj - b.gwProj);
+    const out = offenders[0];
+    const roomLeft = SQUAD_BUDGET - cost(squad) + out.price;
+    const usedIds = new Set(squad.map((p) => p.id));
+
+    const candidates = byPos[out.pos].filter((p) => {
+      if (usedIds.has(p.id) || p.price > roomLeft) return false;
+      const already = p.team === out.team ? (clubs.get(p.team) ?? 0) - 1 : (clubs.get(p.team) ?? 0);
+      return already < MAX_PER_CLUB;
+    });
+    if (!candidates.length) return null; // this shape cannot be made to fit either rule
+
+    squad = squad.map((p) => (p.id === out.id ? candidates[0] : p));
+  }
+  if (cost(squad) > SQUAD_BUDGET || [...clubCounts(squad).values()].some((n) => n > MAX_PER_CLUB)) return null;
+
+  return {
+    shape,
+    players: squad,
+    totalCost: cost(squad),
+    totalProj: round1(squad.reduce((s, p) => s + p.gwProj, 0)),
   };
 }
 

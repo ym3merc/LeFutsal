@@ -2,11 +2,17 @@
 // public Fantasy Premier League API, kept well away from the team sheet.
 // One function, one job — fill #fplView from whatever the server last sent.
 
+import { pitchMarkings } from './formations.js';
+import { textOn, outlineOn } from './teams.js';
+
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const POS_LABEL = { GKP: 'Goalkeepers', DEF: 'Defenders', MID: 'Midfielders', FWD: 'Forwards' };
 const STATUS_LABEL = { d: 'Doubtful', i: 'Injured', s: 'Suspended', u: 'Unavailable', n: 'Not in squad' };
+// The same position palette as the squad list's own badges (styles.css .role-*),
+// so a player reads the same way whether they're in the squad pool or on this pitch.
+const POS_COLOR = { GKP: '#fbbf24', DEF: '#60a5fa', MID: '#34d399', FWD: '#f472b6' };
 
 const timeAgo = (ts) => {
   if (!ts) return '';
@@ -102,6 +108,80 @@ function miniTable(title, players, valueKey, valueLabel) {
   </div>`;
 }
 
+/* ─────────────────────────────────────────────────────── the best-XI pitch */
+// Purely visual placement — FPL only tells us DEF/MID/FWD, not a side, so each
+// row is just spread evenly left to right. No drag, no clash logic: the
+// optimiser always hands back an exact, valid count for the slots it fills.
+const ROW_Y = { GKP: 91, DEF: 70, MID: 46, FWD: 18 };
+
+function rowX(n) {
+  if (n <= 1) return [50];
+  const margin = 13;
+  const step = (100 - margin * 2) / (n - 1);
+  return Array.from({ length: n }, (_, i) => margin + step * i);
+}
+
+function xiMarker(p) {
+  const color = POS_COLOR[p.pos];
+  const zNote = p.gwZ ? `${p.gwZ > 0 ? '+' : ''}${p.gwZ}σ vs position avg` : '';
+  const title = [`${p.name} (${p.team})`, `${p.gwProj} xPts`, `${p.confidence}% confidence`, zNote]
+    .filter(Boolean).join(' · ');
+  return `<div class="fpl-marker" style="left:${p.x}%; top:${p.y}%" title="${esc(title)}">
+    <div class="fpl-disc" style="background:${color}; border-color:${outlineOn(color)}; color:${textOn(color)}">${p.pos}</div>
+    <div class="fpl-plate">
+      <span class="nm">${esc(p.name)}</span>
+      <span class="pts">${p.gwProj} xPts</span>
+    </div>
+  </div>`;
+}
+
+function xiPitch(bestXI) {
+  const byPos = { GKP: [], DEF: [], MID: [], FWD: [] };
+  for (const p of bestXI.players) byPos[p.pos]?.push(p);
+  const markers = [];
+  for (const pos of ['GKP', 'DEF', 'MID', 'FWD']) {
+    const row = [...byPos[pos]].sort((a, b) => b.gwProj - a.gwProj);
+    const xs = rowX(row.length);
+    row.forEach((p, i) => markers.push(xiMarker({ ...p, x: xs[i], y: ROW_Y[pos] })));
+  }
+  return `<div class="pitch fpl-pitch" data-view="vertical">
+    ${pitchMarkings('vertical', 104 / 68)}
+    ${markers.join('')}
+  </div>`;
+}
+
+function mvpCard(gw) {
+  if (!gw.mvp) return '';
+  const opp = gw.mvp.gwOpponents?.join(', ') || 'no fixture';
+  return `<div class="fpl-mvp">
+    <span class="fpl-mvp-label">GW${gw.gw} pick of the week</span>
+    <span class="fpl-mvp-name">${esc(gw.mvp.name)}</span>
+    <span class="fpl-mvp-team">${esc(gw.mvp.team)} · ${esc(opp)}</span>
+    <span class="fpl-mvp-pts">${gw.mvp.gwProj} xPts</span>
+    <span class="fpl-mvp-conf fpl-conf fpl-conf-${confClass(gw.mvp.confidence)}">${gw.mvp.confidence}% confidence</span>
+  </div>`;
+}
+
+function xiCard(gw) {
+  if (!gw.bestXI) {
+    return `<div class="fpl-xi-card">
+      <div class="fpl-xi-head"><h4>GW${gw.gw}</h4></div>
+      ${mvpCard(gw)}
+      <p class="fpl-empty">Not enough projected players yet to build a full XI for this gameweek.</p>
+    </div>`;
+  }
+  const { shape, totalCost, totalProj } = gw.bestXI;
+  return `<div class="fpl-xi-card">
+    <div class="fpl-xi-head">
+      <h4>GW${gw.gw}</h4>
+      <span class="fpl-xi-shape">${shape.def}-${shape.mid}-${shape.fwd}</span>
+      <span class="fpl-xi-stats">${totalProj} xPts · £${totalCost.toFixed(1)}m</span>
+    </div>
+    ${mvpCard(gw)}
+    ${xiPitch(gw.bestXI)}
+  </div>`;
+}
+
 export function renderFplDashboard(data) {
   const box = $('#fplView');
   if (!box) return;
@@ -124,9 +204,17 @@ export function renderFplDashboard(data) {
       <div class="fpl-deadline">${esc(deadlineLine(data.deadline))}</div>
     </div>
 
+    <section class="fpl-section fpl-xi-section">
+      <h3>Statistical best XI</h3>
+      <p class="fpl-sub">The highest-projected valid squad per gameweek — a real FPL formation, the £100m budget and the
+        3-per-club rule all enforced by a constrained optimiser (a greedy heuristic, not an exhaustive search — it lands on
+        the optimum or very close to it). Hover a player for their confidence and z-score against their position's field.</p>
+      <div class="fpl-xi-grid">${data.gameweeks.map(xiCard).join('')}</div>
+    </section>
+
     <section class="fpl-section">
       <h3>Team form</h3>
-      <p class="fpl-sub">FPL's own attack/defence strength rating, ranked, with each side's next two fixtures</p>
+      <p class="fpl-sub">FPL's own home/away strength rating, ranked, with each side's next two fixtures</p>
       <div class="fpl-teams-head">
         <span></span><span>Team</span><span>Strength</span><span>${esc(gwLabels[0] ?? '')}</span><span>${esc(gwLabels[1] ?? '')}</span>
       </div>
@@ -134,7 +222,7 @@ export function renderFplDashboard(data) {
     </section>
 
     <section class="fpl-section">
-      <h3>Top picks by position</h3>
+      <h3>Full rankings by position</h3>
       <p class="fpl-sub">Projected points from recent form, fixture difficulty and chance of playing</p>
       <div class="fpl-pos-grid">
         ${Object.entries(data.topPicks).map(([pos, players]) => posTable(pos, players, gwLabels)).join('')}
@@ -161,6 +249,6 @@ export function renderFplDashboard(data) {
 
     <p class="fpl-note">Player data, prices, ownership, fixture difficulty and team strength from the official
       <a href="https://fantasy.premierleague.com/" target="_blank" rel="noopener noreferrer">Fantasy Premier League API</a>.
-      Projections are a simple read of FPL's own form, fixture-difficulty and availability numbers — not FPL's figures.</p>
+      Projections, the best-XI optimiser and the z-scores are this board's own reading of FPL's numbers — not FPL's figures.</p>
   </div>`;
 }

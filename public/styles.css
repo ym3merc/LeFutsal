@@ -1004,4 +1004,54 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .fpl-teams-head, .fpl-team-row { grid-template-columns: 20px 1fr 90px; }
   .fpl-teams-head span:nth-child(4), .fpl-teams-head span:nth-child(5), .fpl-team-fx { display: none; }
   .fpl-injury { grid-template-columns: 1fr; }
+  .fpl-xi-grid { grid-template-columns: 1fr; }
 }
+
+/* ── the statistical best XI: two read-only pitches, one per gameweek */
+.fpl-xi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.fpl-xi-card {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px;
+  padding: 12px; display: flex; flex-direction: column; gap: 10px;
+}
+.fpl-xi-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.fpl-xi-head h4 { margin: 0; font-size: 14px; }
+.fpl-xi-shape {
+  font-family: var(--mono, monospace); font-size: 11.5px; font-weight: 700; color: var(--text-dim);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px;
+}
+.fpl-xi-stats { margin-left: auto; font-size: 12px; font-weight: 800; color: var(--accent); white-space: nowrap; }
+
+.fpl-mvp {
+  display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: center; padding: 8px 10px;
+  border-radius: 10px; font-size: 12px;
+  background: linear-gradient(160deg, rgba(55, 214, 122, .16), rgba(55, 214, 122, .04));
+  border: 1px solid rgba(55, 214, 122, .3);
+}
+.fpl-mvp-label {
+  font-weight: 800; text-transform: uppercase; font-size: 9.5px; letter-spacing: .08em; color: var(--accent);
+  width: 100%;
+}
+.fpl-mvp-name { font-weight: 800; }
+.fpl-mvp-team { color: var(--text-dim); font-size: 11.5px; }
+.fpl-mvp-pts { margin-left: auto; font-weight: 800; color: var(--accent); }
+
+.fpl-pitch { aspect-ratio: 68 / 104; margin: 0 auto; max-width: 340px; }
+.fpl-marker {
+  position: absolute; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; width: 76px; cursor: default;
+}
+.fpl-disc {
+  width: 34px; height: 34px; border-radius: 50%; border: 2px solid;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 9.5px; font-weight: 800; letter-spacing: .02em;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .4);
+}
+.fpl-plate {
+  margin-top: -5px; padding: 3px 7px; border-radius: 999px; text-align: center; min-width: 58px;
+  background: linear-gradient(180deg, #ffffff 0%, #e8edf6 100%); box-shadow: 0 2px 5px rgba(0, 0, 0, .45);
+}
+.fpl-plate .nm {
+  display: block; font-size: 10px; font-weight: 700; color: #0f172a; line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 78px;
+}
+.fpl-plate .pts { display: block; font-size: 9px; font-weight: 800; color: #0b5e3c; line-height: 1.15; }

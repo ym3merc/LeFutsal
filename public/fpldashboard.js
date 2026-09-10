@@ -3,7 +3,7 @@
 // One function, one job — fill #fplView from whatever the server last sent.
 
 import { pitchMarkings } from './formations.js';
-import { textOn, outlineOn } from './teams.js';
+import { shirtSVG } from './kits.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -12,7 +12,6 @@ const POS_LABEL = { GKP: 'Goalkeepers', DEF: 'Defenders', MID: 'Midfielders', FW
 const STATUS_LABEL = { d: 'Doubtful', i: 'Injured', s: 'Suspended', u: 'Unavailable', n: 'Not in squad' };
 // The same position palette as the squad list's own badges (styles.css .role-*),
 // so a player reads the same way whether they're in the squad pool or on this pitch.
-const POS_COLOR = { GKP: '#fbbf24', DEF: '#60a5fa', MID: '#34d399', FWD: '#f472b6' };
 
 const timeAgo = (ts) => {
   if (!ts) return '';
@@ -121,15 +120,26 @@ function rowX(n) {
   return Array.from({ length: n }, (_, i) => margin + step * i);
 }
 
+/**
+ * One player on the best-XI pitch: their club's shirt, their name, and who
+ * they are playing — the way a team sheet is read on the FPL site itself.
+ * The projection stays as the third line, because it is the reason the player
+ * is on this pitch at all.
+ */
 function xiMarker(p) {
-  const color = POS_COLOR[p.pos];
   const zNote = p.gwZ ? `${p.gwZ > 0 ? '+' : ''}${p.gwZ}σ vs position avg` : '';
-  const title = [`${p.name} (${p.team})`, `${p.gwProj} xPts`, `${p.confidence}% confidence`, zNote]
-    .filter(Boolean).join(' · ');
+  const title = [`${p.name} (${p.team})`, `${p.gwProj} xPts`,
+                 `${p.confidence}% availability`, zNote].filter(Boolean).join(' · ');
+  // "SUN (A)" — the opponent, and whether it is away.
+  const fixture = (p.gwOpponents ?? [])
+    .map((o) => o.replace(/ \(a\)$/, ' (A)'))
+    .map((o) => (/\(A\)$/.test(o) ? o : `${o} (H)`))
+    .join(', ');
   return `<div class="fpl-marker" style="left:${p.x}%; top:${p.y}%" title="${esc(title)}">
-    <div class="fpl-disc" style="background:${color}; border-color:${outlineOn(color)}; color:${textOn(color)}">${p.pos}</div>
+    <div class="fpl-kit">${shirtSVG(p.team)}</div>
     <div class="fpl-plate">
       <span class="nm">${esc(p.name)}</span>
+      <span class="fx">${esc(fixture || p.team)}</span>
       <span class="pts">${p.gwProj} xPts</span>
     </div>
   </div>`;
@@ -158,7 +168,7 @@ function mvpCard(gw) {
     <span class="fpl-mvp-name">${esc(gw.mvp.name)}</span>
     <span class="fpl-mvp-team">${esc(gw.mvp.team)} · ${esc(opp)}</span>
     <span class="fpl-mvp-pts">${gw.mvp.gwProj} xPts</span>
-    <span class="fpl-mvp-conf fpl-conf fpl-conf-${confClass(gw.mvp.confidence)}">${gw.mvp.confidence}% confidence</span>
+    <span class="fpl-mvp-conf fpl-conf fpl-conf-${confClass(gw.mvp.confidence)}">${gw.mvp.confidence}% availability</span>
   </div>`;
 }
 

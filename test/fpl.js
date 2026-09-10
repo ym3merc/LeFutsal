@@ -122,6 +122,54 @@ const xiMvp = computeDashboard(xiBootstrap, xiFixtures).gameweeks[0].mvp;
 ok('the gameweek MVP carries a z-score against their position\'s field',
   typeof xiMvp?.gwZ === 'number' && xiMvp.gwZ > 0, xiMvp?.gwZ);
 
+
+/* ── club kits ─────────────────────────────────────────────────────────── */
+// The shirt table is keyed by FPL's short name, so it has to agree with what
+// the live API actually returns — a club it has never heard of would silently
+// draw grey for a whole season.
+{
+  const { KITS, kitFor, inkOn, shirtSVG, UNKNOWN_KIT } = await import('../public/kits.js');
+
+  ok('every kit names a shirt colour',
+    Object.values(KITS).every((k) => /^#[0-9A-F]{6}$/i.test(k.shirt)));
+  ok('every kit names a sleeve colour',
+    Object.values(KITS).every((k) => /^#[0-9A-F]{6}$/i.test(k.sleeve)));
+  ok('a stripe, where present, is a colour',
+    Object.values(KITS).every((k) => k.stripe === null || /^#[0-9A-F]{6}$/i.test(k.stripe)));
+
+  ok('an unknown club still gets a kit rather than nothing', kitFor('ZZZ') === UNKNOWN_KIT);
+  ok('the lookup is case-insensitive', kitFor('ars') === KITS.ARS);
+
+  // Readable on the shirt: white kits take dark text, dark kits take light.
+  ok('a white shirt is given dark ink', inkOn(KITS.TOT) !== '#FFFFFF', inkOn(KITS.TOT));
+  ok('a dark shirt is given light ink', inkOn(KITS.CHE) === '#FFFFFF', inkOn(KITS.CHE));
+
+  const svg = shirtSVG('NEW', { label: '9' });
+  ok('a striped club draws its stripes', svg.includes(KITS.NEW.stripe));
+  ok('the shirt carries its label', svg.includes('>9<'));
+  ok('two shirts on one page get different clip ids',
+    shirtSVG('NEW').match(/id="(k[^"]+)"/)[1] !== shirtSVG('NEW').match(/id="(k[^"]+)"/)[1]);
+
+  // The real API is the authority on which clubs exist this season.
+  // A controller that is explicitly cleared: AbortSignal.timeout leaves a live
+  // handle behind, and node trips over it on the way out.
+  const ctl = new AbortController();
+  const bail = setTimeout(() => ctl.abort(), 15000);
+  try {
+    const res = await fetch('https://fantasy.premierleague.com/api/bootstrap-static/',
+      { signal: ctl.signal });
+    const { teams } = await res.json();
+    const missing = teams.map((t) => t.short_name).filter((s) => !KITS[s]);
+    ok(`every club in this season's API has a kit (${teams.length} clubs)`,
+      missing.length === 0, missing.join(', ') || 'none missing');
+  } catch (err) {
+    console.log(`SKIP  live club list unavailable (${err.message})`);
+  } finally {
+    clearTimeout(bail);
+  }
+}
+
+
 const passed = results.filter(Boolean).length;
 console.log(`\n${passed}/${results.length} passed`);
 if (passed !== results.length) process.exit(1);

@@ -739,10 +739,53 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .balance { overflow: visible; }
   .view-switch { margin: 0 auto 8px; }
 
-  .topbar { padding: 8px 10px; }
-  .ghost-input.title { width: 180px; font-size: 16px; }
+  /* ── the header, in deliberate rows
+     Everything used to sit on one line that could not shrink: the right-hand
+     group alone measured 453px against a 390px phone, which pushed Share off
+     the screen and forced the whole document wider than the viewport. Match
+     details on top, navigation next, actions last — each free to wrap. */
+  .topbar { padding: 8px 10px; flex-direction: column; align-items: stretch; gap: 8px; }
+  .brand { width: 100%; min-width: 0; }
+  .brand-text { width: 100%; min-width: 0; }
+  .ghost-input.title { width: 100%; font-size: 17px; }
+  .meta-row { flex-wrap: wrap; }
+  /* the venue is the one field that has to give way, so let it */
+  .ghost-input.venue { flex: 1 1 110px; width: auto; min-width: 0; }
   .brand-ball { font-size: 20px; }
   .cursors { display: none; }
+
+  .topbar-right {
+    width: 100%; margin-left: 0; gap: 8px;
+    display: grid; grid-template-columns: 1fr auto; align-items: center;
+  }
+  .topbar-right .view-switch { grid-column: 1 / -1; margin: 0; width: 100%; }
+  /* Two tab labels at desktop size come to 354px, which is wider than a small
+     phone; they have to be allowed to shrink or they set the page's floor. */
+  .topbar-right .vs-btn {
+    flex: 1 1 0; min-width: 0; text-align: center;
+    padding: 7px 8px; font-size: 12.5px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .presence { grid-column: 1; justify-self: start; }
+  .topbar-actions { grid-column: 2; justify-self: end; gap: 6px; }
+  /* Share must survive every width: shrink its neighbours, never hide it. */
+  .topbar-actions .btn { padding: 8px 10px; min-width: 0; }
+  #btnAuto { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #btnShare { flex: none; }
+
+  /* ── the pitch comes first
+     The squad card is 230px of mostly-empty panel when everyone is already on
+     a team, and it was pushing the pitch 529px down the document — below the
+     fold on every phone. */
+  .layout { display: flex; flex-direction: column; }
+  .pitches-wrap { order: 1; }
+  .squad { order: 2; }
+  .balance { order: 3; }
+
+  /* Nobody waiting means the list has nothing to say; the count in the
+     panel header already does. Keep the add form — that is the action. */
+  .squad.is-empty .pool { display: none; }
+  .squad.is-empty .add-form { padding-bottom: 12px; }
 
   /* A phone has no room for a full-size header, and the first thing to suffer
      was the one part that has to be readable: the team names. */
@@ -757,6 +800,28 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .legend-group { padding: 6px 9px; gap: 8px; }
 }
 
+/* Below this the three action labels stop fitting side by side; Auto-fill
+   becomes an icon so Share keeps its words. */
+@media (max-width: 430px) {
+  #btnAuto { font-size: 0; padding: 8px 11px; }
+  #btnAuto::before { content: '\26A1'; font-size: 15px; }
+  .ghost-input.time { width: 84px; }
+}
+/* ── not connected: stated plainly and persistently, because a toast that has
+   already faded cannot tell you why an edit did nothing */
+.offline-banner {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 0 12px 8px; padding: 9px 12px; border-radius: 10px; font-size: 13px;
+  background: rgba(255, 92, 114, .12); border: 1px solid rgba(255, 92, 114, .35);
+  color: var(--text);
+}
+.offline-banner span:not(.offline-dot) { color: var(--text-dim); }
+.offline-dot {
+  width: 9px; height: 9px; border-radius: 50%; background: var(--danger); flex: none;
+  animation: offlinePulse 1.6s ease-in-out infinite;
+}
+@keyframes offlinePulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .offline-dot { animation: none; } }
 .menu-note code { color: var(--text-dim); font-size: 11px; }
 .menu-reload {
   display: block; margin-top: 6px; background: var(--accent); color: var(--accent-ink);

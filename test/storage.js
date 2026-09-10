@@ -109,6 +109,49 @@ ok('a failed write is retried rather than dropped',
 await pg.close();
 ok('closing an injected client leaves it to its owner', client.connected === false);
 
+/* ── a write that arrives while another is in flight ───────────────────── */
+// A drag produces a burst of saves. If one lands while the previous is still
+// being written, it must not be forgotten: the debounce timer has already been
+// cleared by then, so nothing else will come back for it.
+{
+  const slow = stubClient();
+  const realQuery = slow.query.bind(slow);
+  let held = 0;
+  let release = () => {};
+  const firstWriteHeld = new Promise((r) => { release = r; });
+  slow.query = async (sql, params) => {
+    // Hold only the FIRST insert open; later ones go straight through.
+    if (/^INSERT/i.test(sql.trim()) && held++ === 0) await firstWriteHeld;
+    return realQuery(sql, params);
+  };
+  const store = createStore({ client: slow, databaseUrl: 'postgres://x/y' });
+  await store.load();
+
+  store.save({ rev: 1 });
+  await new Promise((r) => setTimeout(r, 500));      // first write is now in flight
+  store.save({ rev: 2 });                            // arrives mid-write
+  await new Promise((r) => setTimeout(r, 500));
+  release();                                          // let the first write finish
+  await store.flush();
+
+  const written = slow.queries.filter((q) => /^INSERT/i.test(q.sql))
+    .map((q) => JSON.parse(q.params[0]).rev);
+  ok('a save arriving mid-write is not forgotten', written.includes(2), `wrote revs ${written.join(',')}`);
+}
+
+// Closing must not strand a change that is still queued behind a write.
+{
+  const slow = stubClient();
+  const store = createStore({ client: slow, databaseUrl: 'postgres://x/y' });
+  await store.load();
+  store.save({ rev: 10 });
+  store.save({ rev: 11 });
+  await store.close();
+  const written = slow.queries.filter((q) => /^INSERT/i.test(q.sql))
+    .map((q) => JSON.parse(q.params[0]).rev);
+  ok('closing saves the newest board', written.includes(11), `wrote revs ${written.join(',')}`);
+}
+
 const failed = results.filter((r) => !r).length;
 console.log(`\n${results.length - failed}/${results.length} checks passed`);
 process.exit(failed ? 1 : 0);

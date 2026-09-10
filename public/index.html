@@ -10,6 +10,18 @@
 </head>
 <body>
 
+<!-- ───────────────────────────────────────────────────────── starting up -->
+<!-- Visible from the first paint. Both the gate and the app start hidden, so
+     anything that went wrong before either could be shown left a blank page. -->
+<div id="boot" class="gate">
+  <div class="gate-card">
+    <div class="gate-badge">⚽</div>
+    <h1 id="bootTitle">Loading…</h1>
+    <p class="gate-sub" id="bootMsg">Fetching the team sheet.</p>
+    <button class="btn btn-primary btn-block" id="bootRetry" hidden type="button">Try again</button>
+  </div>
+</div>
+
 <!-- ─────────────────────────────────────────────────────────── login gate -->
 <div id="gate" class="gate" hidden>
   <form class="gate-card" id="loginForm" autocomplete="off">
@@ -79,6 +91,12 @@
     <span>Reload to get the latest version of the board.</span>
     <button type="button" onclick="location.reload(true)">Reload</button>
     <code class="render-error-detail"></code>
+  </div>
+
+  <div class="offline-banner" id="offlineBanner" hidden role="status">
+    <span class="offline-dot" aria-hidden="true"></span>
+    <strong>Not connected.</strong>
+    <span>Trying to reconnect — changes cannot be saved until this clears.</span>
   </div>
 
   <div class="lock-banner" id="lockBanner" hidden>

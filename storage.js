@@ -101,6 +101,7 @@ function postgresStore({ databaseUrl, log, client: injected }) {
   let timer = null;
   let pending = null;
   let writing = false;
+  let inFlight = null;
 
   async function connect() {
     if (client) return client;
@@ -124,23 +125,42 @@ function postgresStore({ databaseUrl, log, client: injected }) {
 
   const ensure = () => (ready ??= init());
 
-  async function flush() {
+  /**
+   * Write everything that is waiting, one board at a time.
+   *
+   * A loop rather than a single write because a burst of changes — which is
+   * what dragging a player produces — can land while a write is still in the
+   * air. The debounce timer has already been cleared by then, so a change that
+   * merely set `pending` and went home was never coming back: it sat there
+   * until some later save happened to pick it up, and on shutdown it was lost.
+   * Draining until `pending` is empty means the last board always reaches the
+   * database, however the writes interleave.
+   */
+  async function drain() {
     timer = null;
-    if (!pending || writing) return;
-    const snapshot = pending;
-    pending = null;
+    if (writing) return inFlight;          // the running drain will pick it up
     writing = true;
-    try {
-      const c = await ensure();
-      await c.query(UPSERT, [JSON.stringify(snapshot)]);
-    } catch (err) {
-      log(`[storage] could not save the board: ${err.message}`);
-      // Put it back so the next tick retries rather than losing the change.
-      pending ??= snapshot;
-      if (!timer) timer = setTimeout(flush, 2000);
-    } finally {
-      writing = false;
-    }
+    inFlight = (async () => {
+      try {
+        while (pending) {
+          const snapshot = pending;
+          pending = null;
+          try {
+            const c = await ensure();
+            await c.query(UPSERT, [JSON.stringify(snapshot)]);
+          } catch (err) {
+            log(`[storage] could not save the board: ${err.message}`);
+            // Put it back so the next tick retries rather than losing the change.
+            pending ??= snapshot;
+            if (!timer) timer = setTimeout(drain, 2000);
+            return;
+          }
+        }
+      } finally {
+        writing = false;
+      }
+    })();
+    return inFlight;
   }
 
   return {
@@ -163,12 +183,13 @@ function postgresStore({ databaseUrl, log, client: injected }) {
 
     save(state) {
       pending = state;
-      if (!timer) timer = setTimeout(flush, WRITE_DEBOUNCE_MS);
+      if (!timer) timer = setTimeout(drain, WRITE_DEBOUNCE_MS);
     },
 
     async flush() {
       if (timer) { clearTimeout(timer); timer = null; }
-      await flush();
+      await inFlight;                      // let a write already in the air land
+      await drain();                       // then write whatever is still queued
     },
 
     async close() {

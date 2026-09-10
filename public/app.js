@@ -60,10 +60,35 @@ const remoteCursors = new Map();
 const playerById = (id) => state?.players.find((p) => p.id === id) || null;
 
 /* ═══════════════════════════════════════════════════════════════════ auth */
+/**
+ * What the first screen says while there is nothing to show yet.
+ *
+ * The gate and the app both start hidden, so anything that failed before
+ * either appeared left a blank page with no way forward. This is on screen
+ * from the first paint and only steps aside once there is something better.
+ */
+function showBoot(title, message, retry = false) {
+  $('#boot').hidden = false;
+  $('#bootTitle').textContent = title;
+  $('#bootMsg').textContent = message;
+  $('#bootRetry').hidden = !retry;
+}
+
 async function boot() {
-  const res = await fetch('/api/session').then((r) => r.json());
+  showBoot('Loading…', 'Fetching the team sheet.');
+  let res;
+  try {
+    // A hung request is indistinguishable from a dead one to whoever is
+    // waiting, so stop waiting and offer the retry.
+    const r = await fetch('/api/session', { signal: AbortSignal.timeout(10000) });
+    res = await r.json();
+  } catch {
+    showBoot('Can’t reach the board', 'Check your connection, then try again.', true);
+    return;
+  }
   $('#gateMax').textContent = res.maxUsers ?? 16;
   serverBuild = res.build ?? null;
+  $('#boot').hidden = true;
   if (res.ok) {
     me = res.user;
     startApp();
@@ -73,16 +98,27 @@ async function boot() {
   }
 }
 
+$('#bootRetry').addEventListener('click', boot);
+
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const errBox = $('#loginError');
   errBox.hidden = true;
-  const res = await fetch('/api/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: $('#loginName').value, code: $('#loginCode').value }),
-  });
-  const data = await res.json();
+  let res;
+  let data;
+  try {
+    res = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: $('#loginName').value, code: $('#loginCode').value }),
+      signal: AbortSignal.timeout(10000),
+    });
+    data = await res.json();
+  } catch {
+    errBox.textContent = 'Could not reach the board. Check your connection and try again.';
+    errBox.hidden = false;
+    return;
+  }
   if (!res.ok) {
     errBox.textContent = data.error || 'Could not sign in.';
     errBox.hidden = false;
@@ -122,11 +158,20 @@ function connect() {
        <h1>Board is full</h1><p class="gate-sub">${d.max} people are already editing.
        Ask someone to close their tab, then reload.</p></div></div>`;
   });
-  socket.on('connect_error', () => {
-    toast('Session expired — reloading…', true);
-    setTimeout(() => location.reload(), 1200);
+  // A refused session and an unreachable network are different problems with
+  // different answers. Treating both as expiry meant a phone that lost signal
+  // reloaded itself over and over, which cannot fix a network and loses the
+  // page while it tries.
+  socket.on('connect_error', (err) => {
+    if (err?.message === 'unauthorised') {
+      toast('Session expired — reloading…', true);
+      setTimeout(() => location.reload(), 1200);
+      return;
+    }
+    setOffline(true);          // socket.io keeps retrying on its own
   });
-  socket.on('disconnect', () => toast('Disconnected — trying to reconnect…', true));
+  socket.on('connect', () => setOffline(false));
+  socket.on('disconnect', () => setOffline(true));
 
   socket.on('grab', (g) => {
     if (g.playerId) remoteGrabs.set(g.id, g);
@@ -147,6 +192,13 @@ function connect() {
     }
     if (changed) paintCursors();
   }, 2000);
+}
+
+/** Whether the board is reachable. Editing is pointless while it is not. */
+function setOffline(off) {
+  const banner = $('#offlineBanner');
+  if (banner) banner.hidden = !off;
+  document.body.classList.toggle('is-offline', off);
 }
 
 function send(op) {
@@ -300,6 +352,37 @@ function renderPresence(p) {
  * Everything the balance panel needs. Positions come from where players are
  * actually standing, so this recomputes after every drop.
  */
+/**
+ * Is this side ready to play?
+ *
+ * One verdict, computed once, so the pitch header and the Balance panel can
+ * never disagree. They used to: the header counted unfilled positions but
+ * skipped the goalkeeper, so a side with nobody in goal was congratulated as
+ * "evenly spread" while Balance was warning, correctly, that it had no keeper.
+ *
+ * Ordered by what would ruin the game first. A missing keeper beats a clash,
+ * because somebody has to go in goal; a clash beats an unfilled outfield spot,
+ * because two people are standing in one place.
+ */
+function readinessOf(t) {
+  const need = (pos) => t.formation.anchors.some((an) => an.pos === pos);
+  if (!t.playing.length) return { level: 'empty', text: 'nobody on the pitch yet' };
+
+  if (need('GK') && !t.playing.some((p) => p.position === 'GK')) {
+    return { level: 'bad', text: 'needs a goalkeeper' };
+  }
+  if (t.conflicts.length) {
+    const n = t.conflicts.length;
+    return { level: 'bad', text: `${n} position clash${n > 1 ? 'es' : ''}` };
+  }
+  const short = t.formation.size - t.playing.length;
+  if (short > 0) return { level: 'warn', text: `${short} short of ${t.formation.size}` };
+  if (short < 0) return { level: 'warn', text: `${-short} too many` };
+
+  const gaps = t.missing.length;
+  if (gaps) return { level: 'warn', text: `${gaps} position${gaps > 1 ? 's' : ''} unfilled` };
+  return { level: 'good', text: 'ready to play' };
+}
 function analyse() {
   const out = {
     teams: {},
@@ -354,6 +437,7 @@ function analyse() {
       free: formation.size - playing.length,
       balanced: conflicts.length === 0 && missing.length === 0 && playing.length === formation.size,
     };
+    out.teams[id].readiness = readinessOf(out.teams[id]);
   }
 
   const A = out.teams.A;
@@ -518,6 +602,9 @@ function render() {
   paintGrabs();
 
   $('#squadCount').textContent = state.players.length;
+  // With nobody waiting the list has nothing to say and the count above it
+  // already does; on a phone it was 230px of empty panel above the pitch.
+  $('.squad').classList.toggle('is-empty', a.unassigned.length === 0);
   const warnCount = a.warnings.filter((w) => w.sev === 'high' || w.sev === 'med').length;
   const chip = $('#warnCount');
   chip.textContent = warnCount;
@@ -943,19 +1030,15 @@ function updateMatchCard(node, a) {
     if (document.activeElement !== s.formation) s.formation.value = t.team.formation;
   }
 
-  // one line covering both sides
-  const lines = [];
-  for (const id of ['A', 'B']) {
+  // one line covering both sides, straight from the shared verdict
+  const MARK = { good: '✓', warn: '!', bad: '⚠', empty: '' };
+  const CLS = { good: 'good', warn: 'warn', bad: 'clash', empty: '' };
+  node.status.innerHTML = ['A', 'B'].map((id) => {
     const t = a.teams[id];
-    const clashes = t.conflicts.length;
-    const gaps = t.missing.filter((m) => m.pos !== 'GK').length;
-    if (!t.playing.length) lines.push({ cls: '', text: `${t.team.name}: nobody on the pitch yet` });
-    else if (clashes) lines.push({ cls: 'clash', text: `${t.team.name}: ⚠ ${clashes} position clash${clashes > 1 ? 'es' : ''}` });
-    else if (gaps) lines.push({ cls: 'warn', text: `${t.team.name}: ${gaps} position${gaps > 1 ? 's' : ''} unfilled` });
-    else lines.push({ cls: 'good', text: `${t.team.name}: ✓ evenly spread` });
-  }
-  node.status.innerHTML = lines
-    .map((l) => `<span class="status-part ${l.cls}">${esc(l.text)}</span>`).join('');
+    const { level, text } = t.readiness;
+    const mark = MARK[level] ? `${MARK[level]} ` : '';
+    return `<span class="status-part ${CLS[level]}">${esc(`${t.team.name}: ${mark}${text}`)}</span>`;
+  }).join('');
 
   // ── the pitch
   $$('.slot, .stack, .anchor-ghost', node.pitch).forEach((n) => n.remove());

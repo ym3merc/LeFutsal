@@ -1,23 +1,59 @@
 // Signs 17 separate people in and checks that the 17th is turned away,
 // and that everyone connected sees the same board.
 //
-//   node test/capacity.js            (server must already be running)
-//   node test/capacity.js 3000 CODE
+// Starts its OWN server on a spare port with a throwaway data directory. It
+// used to talk to whatever server happened to be running, which meant a test
+// run edited somebody's real squad — and left destructive operations like
+// board:reset untestable, because running one would have wiped it.
+//
+//   node test/capacity.js
+//   node test/capacity.js 3000 CODE    (point at an already-running server)
 
 import { io } from 'socket.io-client';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = process.argv[2] || process.env.PORT || 3000;
+const ROOT = path.join(__dirname, '..');
+
+const borrowed = Boolean(process.argv[2] || process.env.PORT);
+const PORT = process.argv[2] || process.env.PORT || 3999;
 const BASE = `http://localhost:${PORT}`;
-const savedConfig = (() => {
-  try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'config.json'), 'utf8')); }
-  catch { return {}; }
-})();
-const CODE = process.argv[3] || process.env.ACCESS_CODE || savedConfig.accessCode;
-const ADMIN = process.env.ADMIN_CODE || savedConfig.adminCode;
+const CODE = process.argv[3] || process.env.ACCESS_CODE || 'TEST-CODE';
+const ADMIN = process.env.ADMIN_CODE || 'TEST-ADMIN';
+
+let child = null;
+let dataDir = null;
+
+/** A disposable server, so nothing in here can reach a real board. */
+async function startServer() {
+  if (borrowed) return;
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lefutsal-test-'));
+  child = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir,
+           ACCESS_CODE: CODE, ADMIN_CODE: ADMIN, SESSION_SECRET: 'test-secret' },
+    stdio: 'ignore',
+  });
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(`${BASE}/`, { signal: AbortSignal.timeout(500) })).ok) return;
+    } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`test server did not start on ${PORT}`);
+}
+
+function stopServer() {
+  child?.kill();
+  if (dataDir) fs.rmSync(dataDir, { recursive: true, force: true });
+  child = null;
+  dataDir = null;
+}
+process.on('exit', stopServer);
 
 const MAX = 16;
 const results = [];
@@ -75,7 +111,8 @@ const sockets = [];
 // Every player this test creates, so the live board is left exactly as found.
 const created = [];
 try {
-  console.log(`Testing ${BASE} with access code ${CODE}\n`);
+  await startServer();
+  console.log(`Testing ${BASE}${borrowed ? ' (already running)' : ' (own disposable server)'}\n`);
 
   // 1 — a wrong code is refused
   const bad = await fetch(`${BASE}/api/login`, {
@@ -89,6 +126,23 @@ try {
   ok('socket without a session is refused', !anon.accepted, anon.reason);
   anon.socket.close();
 
+  // 2b — a cookie the browser sends that is not valid percent-encoding.
+  // Anything on this domain carrying a bare "%" used to throw URIError out of
+  // the parser before the session could even be looked at.
+  const goodCookie = await cookieFor('CookieProbe');
+  for (const [label, header, shouldPass] of [
+    ['a valid session survives a malformed cookie beside it', `junk=100%; ${goodCookie}`, true],
+    ['a bare percent in the session cookie is refused cleanly', 'wfl_session=%', false],
+    ['a truncated escape is refused cleanly', 'wfl_session=%E0%A4%A', false],
+  ]) {
+    const res = await connect(header);
+    ok(label, shouldPass ? res.accepted : (!res.accepted && res.reason !== 'timeout'),
+       res.reason ?? 'accepted');
+    res.socket?.close();
+  }
+  const alive = await connect(await cookieFor('StillHere'));
+  ok('the server still accepts sessions after a malformed cookie', alive.accepted, alive.reason ?? '');
+  alive.socket?.close();
   // 3 — the board fills up to exactly MAX distinct people.
   // Anyone already editing (a real browser tab) counts, so measure first.
   const probe = await connect(await cookieFor('Probe'));
@@ -288,6 +342,20 @@ try {
   ok('history entries carry who and when',
     (logged.history ?? []).every((h) => typeof h.by === 'string' && typeof h.at === 'number'));
   ok('history does not grow without bound', (logged.history ?? []).length <= 120, `${logged.history?.length} entries`);
+  // 12 — a reset must not keep the old week's name on the new week's date.
+  // Last, because it empties the board.
+  await send(0, { type: 'meta:set', date: '2026-09-10' });          // a Thursday
+  const beforeReset = await awaitState(sockets[1], (st) => st.meta.date === '2026-09-10');
+  ok('the board starts on a Thursday', beforeReset?.meta.title === 'Thursday Football',
+     beforeReset?.meta.title);
+
+  await asOrg({ type: 'board:reset' });
+  const afterReset = await awaitState(sockets[1], (st) => st.meta.date !== '2026-09-10');
+  const weekday = new Date(`${afterReset?.meta.date}T00:00:00Z`)
+    .toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+  ok('after a reset the title matches the new date',
+     afterReset?.meta.title === `${weekday} Football`,
+     `${afterReset?.meta.date} -> ${afterReset?.meta.title}`);
 } catch (err) {
   console.error('ERROR', err.message);
   results.push(false);
@@ -298,6 +366,7 @@ try {
     if (live) await new Promise((r) => live.emit('op', { type: 'player:remove', id }, r));
   }
   for (const s of sockets) s.close();
+  stopServer();
 }
 
 const failed = results.filter((r) => !r).length;

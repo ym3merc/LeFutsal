@@ -14,7 +14,9 @@ import { createFeeds } from './feeds.js';
 import { createFplBoard } from './fpl.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, 'data');
+// Overridable so a test run gets its own throwaway board instead of borrowing
+// whichever one this machine happens to be using.
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 
@@ -271,7 +273,14 @@ function parseCookies(header = '') {
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
     if (i < 0) continue;
-    out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    const raw = part.slice(i + 1).trim();
+    // A cookie is whatever the browser sends, and it need not be valid
+    // percent-encoding — anything on this domain carrying a bare "%" used to
+    // throw URIError out of here, before the session could even be checked.
+    // An undecodable value is simply not a session we recognise.
+    let value;
+    try { value = decodeURIComponent(raw); } catch { value = raw; }
+    out[part.slice(0, i).trim()] = value;
   }
   return out;
 }
@@ -749,7 +758,8 @@ const OPS = {
   'board:reset'() {
     const fresh = defaultState();
     fresh.rev = state.rev;
-    fresh.meta.title = state.meta.title;
+    // The title follows the date and defaultState() has already set both. Carrying
+    // the old one across left a Saturday board still calling itself Thursday.
     fresh.teams.A = { ...state.teams.A };
     fresh.teams.B = { ...state.teams.B };
     fresh.history = state.history;

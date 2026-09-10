@@ -3,7 +3,7 @@
 //
 //   node test/fpl.js
 
-import { computeDashboard } from '../fpl.js';
+import { computeDashboard, computeReview } from '../fpl.js';
 
 const results = [];
 const ok = (label, pass, extra = '') => {
@@ -177,6 +177,70 @@ ok('the gameweek MVP carries a z-score against their position\'s field',
   }
 }
 
+
+/* ── marking last week's advice ────────────────────────────────────────── */
+// The point of the section is the gap between what was advised and what was
+// available, so the arithmetic has to be right and the comparison has to be
+// against a snapshot taken BEFORE the gameweek, never re-derived after it.
+{
+  const pts = (id, n, minutes = 90) => ({ ...player(id, 1, 2, 45, 6), event_points: n, minutes });
+  const reviewBootstrap = {
+    events: [{ id: 7, name: 'Gameweek 7', is_current: true, finished: true, data_checked: true,
+               deadline_time: '2026-09-01T10:00:00Z' }],
+    teams: [club(1, 'T1', 4), club(2, 'T2', 3), club(3, 'T3', 3), club(4, 'T4', 2)],
+    elements: [
+      { ...player(201, 4, 1, 45, 6), event_points: 6, minutes: 90 },       // keeper
+      ...[202, 203, 204].map((id, i) => ({ ...player(id, 1, 2, 45, 6), event_points: 10 - i, minutes: 90 })),
+      ...[205, 206, 207].map((id, i) => ({ ...player(id, 2, 2, 45, 6), event_points: 7 - i, minutes: 90 })),
+      ...[208, 209, 210].map((id, i) => ({ ...player(id, 3, 3, 45, 6), event_points: 9 - i, minutes: 90 })),
+      ...[211, 212, 213].map((id, i) => ({ ...player(id, 4, 3, 45, 6), event_points: 5 - i, minutes: 90 })),
+      ...[214, 215, 216].map((id, i) => ({ ...player(id, 2, 4, 45, 6), event_points: 8 - i, minutes: 90 })),
+      // nobody who stayed on the bench scored anything, which is the point of them
+      ...[217, 218].map((id) => ({ ...player(id, 3, 4, 45, 6), event_points: 0, minutes: 0 })),
+    ],
+  };
+
+  const noSnapshot = computeReview(reviewBootstrap, null);
+  ok('the best possible XI is found without any recommendation on record',
+    noSnapshot?.best?.players.length === 11, noSnapshot?.best?.players.length);
+  ok('with nothing on record there is no delta to report',
+    noSnapshot.delta === null && noSnapshot.captured === false);
+  ok('the best XI is scored on what players actually got',
+    noSnapshot.best.points > 0, `${noSnapshot.best.points} pts`);
+
+  // A recommendation that happens to be the perfect XI must show a zero gap.
+  const perfect = {
+    gw: 7,
+    shape: noSnapshot.best.shape,
+    xi: noSnapshot.best.players.map((p) => ({ id: p.id, name: p.name, team: p.team, pos: p.pos, price: p.price, proj: 5 })),
+  };
+  const spotOn = computeReview(reviewBootstrap, perfect);
+  ok('advice that matched the best XI shows no gap', spotOn.delta === 0, String(spotOn.delta));
+  ok('and reports what it had projected', spotOn.recommended.projected === 55, spotOn.recommended.projected);
+
+  // A deliberately poor XI: the same shape, but the lowest scorers available.
+  const worst = {
+    gw: 7,
+    shape: noSnapshot.best.shape,
+    xi: noSnapshot.best.players.map((p) => ({ ...p, proj: 5 })),
+  };
+  worst.xi[1] = { ...worst.xi[1], id: 218, name: 'P218', team: 'T3', pos: 'FWD', price: 4.5, proj: 5 };
+  const poor = computeReview(reviewBootstrap, worst);
+  ok('a worse recommendation shows a negative gap', poor.delta < 0, String(poor.delta));
+  ok('the gap is exactly recommended minus best',
+    Math.abs(poor.delta - (poor.recommended.points - poor.best.points)) < 0.05,
+    `${poor.recommended.points} - ${poor.best.points} = ${poor.delta}`);
+  ok('a player who never came on still counts as zero',
+    poor.recommended.players.some((p) => p.minutes === 0 && p.gwProj === 0));
+
+  // A snapshot from a different gameweek must not be marked against this one.
+  const stale = computeReview(reviewBootstrap, { ...perfect, gw: 6 });
+  ok('a snapshot from another gameweek is ignored', stale.captured === false);
+
+  // Nothing to review before a season starts.
+  ok('no current gameweek means no review',
+    computeReview({ ...reviewBootstrap, events: [] }, perfect) === null);
+}
 
 const passed = results.filter(Boolean).length;
 console.log(`\n${passed}/${results.length} passed`);

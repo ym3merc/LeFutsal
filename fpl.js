@@ -181,6 +181,75 @@ export function computeDashboard(bootstrap, fixtures) {
   };
 }
 
+/* ────────────────────────────────────────────── how the advice actually did */
+
+/**
+ * Score last week's recommendation against the best that was available.
+ *
+ * Only honest if the recommendation was written down BEFORE the deadline —
+ * re-deriving it now would use form the players earned during the very
+ * gameweek being judged, and would tell you nothing. So the snapshot taken
+ * while the gameweek was still upcoming is the input, and this only reports
+ * on a gameweek that has one.
+ *
+ * The gap between the two is the number worth looking at: the recommendation
+ * is not competing with a realistic alternative, it is competing with perfect
+ * hindsight, which nobody reaches.
+ */
+export function computeReview(bootstrap, snapshot) {
+  const events = Array.isArray(bootstrap?.events) ? bootstrap.events : [];
+  const elements = Array.isArray(bootstrap?.elements) ? bootstrap.elements : [];
+  const teamsRaw = Array.isArray(bootstrap?.teams) ? bootstrap.teams : [];
+  const current = events.find((e) => e.is_current);
+  if (!current || !elements.length) return null;
+
+  const teams = new Map(teamsRaw.map((t) => [t.id, t]));
+  const asPlayer = (e) => ({
+    id: e.id,
+    name: e.web_name,
+    team: teams.get(e.team)?.short_name ?? '?',
+    pos: POSITION[e.element_type] ?? '?',
+    price: e.now_cost / 10,
+    minutes: e.minutes,
+    gwProj: e.event_points ?? 0,          // what they actually got, scored the same way
+  });
+
+  const played = elements.filter((e) => POSITION[e.element_type]).map(asPlayer);
+  const best = bestXIOf(played);
+  if (!best) return null;
+
+  const points = new Map(played.map((p) => [p.id, p]));
+  const recommended = snapshot?.gw === current.id && Array.isArray(snapshot.xi)
+    ? {
+        shape: snapshot.shape ?? null,
+        players: snapshot.xi.map((p) => ({
+          ...p,
+          gwProj: points.get(p.id)?.gwProj ?? 0,   // actual, for drawing
+          projected: p.proj ?? 0,                  // what we said beforehand
+          minutes: points.get(p.id)?.minutes ?? 0,
+        })),
+      }
+    : null;
+
+  const sum = (xi) => round1((xi?.players ?? []).reduce((n, p) => n + (p.gwProj ?? 0), 0));
+  const bestPts = sum(best);
+  const gotPts = recommended ? sum(recommended) : null;
+
+  return {
+    gw: current.id,
+    name: current.name,
+    finished: current.finished === true,
+    dataChecked: current.data_checked === true,
+    best: { ...best, points: bestPts },
+    recommended: recommended && {
+      ...recommended,
+      points: gotPts,
+      projected: round1(recommended.players.reduce((n, p) => n + (p.projected ?? 0), 0)),
+    },
+    delta: gotPts === null ? null : round1(gotPts - bestPts),
+    captured: Boolean(recommended),
+  };
+}
 /** Formation shapes FPL itself allows: outfield defender/midfielder/forward counts summing to 10. */
 const FPL_SHAPES = [
   { def: 3, mid: 4, fwd: 3 }, { def: 3, mid: 5, fwd: 2 },
@@ -202,13 +271,26 @@ const MAX_PER_CLUB = 3;
  * would guarantee the optimum but is more machinery than a gameweek pick needs.
  */
 function pickBestXI(players, gw) {
-  const byPos = { GKP: [], DEF: [], MID: [], FWD: [] };
+  const scored = [];
   for (const p of players) {
     const g = p.byGw.find((x) => x.gw === gw);
     if (!g || g.proj <= 0) continue;
-    if (!byPos[p.pos]) continue;
-    byPos[p.pos].push({ ...p, gwProj: g.proj, gwOpponents: g.opponents, gwZ: g.z ?? 0 });
+    scored.push({ ...p, gwProj: g.proj, gwOpponents: g.opponents, gwZ: g.z ?? 0 });
   }
+  return bestXIOf(scored);
+}
+
+/**
+ * The highest-scoring valid XI from an already-scored list.
+ *
+ * Split out from pickBestXI so the same search — real formation, budget and
+ * three-per-club — can be run over what players are PROJECTED to get and over
+ * what they ACTUALLY got. Comparing a projection against a best XI chosen by a
+ * different set of rules would flatter or punish it for the wrong reason.
+ */
+function bestXIOf(scored) {
+  const byPos = { GKP: [], DEF: [], MID: [], FWD: [] };
+  for (const p of scored) if (byPos[p.pos]) byPos[p.pos].push(p);
   for (const pos of Object.keys(byPos)) byPos[pos].sort((a, b) => b.gwProj - a.gwProj);
 
   let best = null;
@@ -272,9 +354,43 @@ function selectShape(byPos, shape) {
  * @param {() => boolean} opts.isWatched  whether anybody is connected.
  * @param {() => void} opts.onUpdate      called when there is a fresh dashboard.
  */
-export function createFplBoard({ isWatched = () => true, onUpdate = () => {}, fetchImpl = fetch } = {}) {
-  const state = { dashboard: null, error: null };
+/**
+ * What is written down about a gameweek, so it can be marked afterwards.
+ *
+ * Only the XI and what it was projected to get — enough to redraw the pitch
+ * and to compare against reality. Kept for the gameweek being reviewed and
+ * the one just captured, and nothing older: this is a scorecard for the week,
+ * not a season archive.
+ */
+function snapshotOf(gw, xi) {
+  return {
+    gw,
+    capturedAt: Date.now(),
+    shape: xi.shape,
+    xi: xi.players.map((p) => ({
+      id: p.id, name: p.name, team: p.team, pos: p.pos, price: p.price, proj: p.gwProj,
+    })),
+  };
+}
+
+export function createFplBoard({
+  isWatched = () => true, onUpdate = () => {}, fetchImpl = fetch, store = null,
+} = {}) {
+  const state = { dashboard: null, review: null, error: null };
+  // gw -> snapshot, pruned to the gameweek under review and the next one.
+  let snapshots = {};
   let timer = null;
+
+  const reviewGw = (bootstrap) =>
+    (bootstrap?.events ?? []).find((e) => e.is_current)?.id ?? null;
+
+  /** Keep this week's card and next week's, drop the rest. */
+  async function persist(bootstrap) {
+    const keep = reviewGw(bootstrap);
+    snapshots = Object.fromEntries(
+      Object.entries(snapshots).filter(([gw]) => keep === null || Number(gw) >= keep));
+    try { await store?.save(snapshots); } catch (err) { console.warn(`[fpl] could not save: ${err.message}`); }
+  }
 
   async function fetchJson(url) {
     const res = await fetchImpl(url, {
@@ -293,6 +409,17 @@ export function createFplBoard({ isWatched = () => true, onUpdate = () => {}, fe
         fetchJson(`${FPL_BASE}/fixtures/?future=1`),
       ]);
       state.dashboard = computeDashboard(bootstrap, fixtures);
+
+      // Write down what is being advised for the next gameweek, before it is
+      // played. Marking it afterwards is only meaningful against what was
+      // actually said at the time.
+      const next = state.dashboard.gameweeks?.[0];
+      if (next?.bestXI && !snapshots[next.gw]) {
+        snapshots[next.gw] = snapshotOf(next.gw, next.bestXI);
+        await persist(bootstrap);
+      }
+
+      state.review = computeReview(bootstrap, snapshots[reviewGw(bootstrap)]);
       state.error = null;
       onUpdate();
     } catch (err) {
@@ -324,10 +451,18 @@ export function createFplBoard({ isWatched = () => true, onUpdate = () => {}, fe
 
   return {
     snapshot: () => (state.dashboard
-      ? { ready: true, ...state.dashboard }
+      ? { ready: true, ...state.dashboard, review: state.review }
       : { ready: false, error: state.error }),
     wake() { if (!state.dashboard) poll(); },
-    async start() { await poll(); },
+    async start() {
+      try {
+        const saved = await store?.load();
+        if (saved && typeof saved === 'object') snapshots = saved;
+      } catch (err) {
+        console.warn(`[fpl] could not read what was written down: ${err.message}`);
+      }
+      await poll();
+    },
     stop() { clearTimeout(timer); },
   };
 }

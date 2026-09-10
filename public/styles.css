@@ -1100,6 +1100,27 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .fpl-mvp-team { color: var(--text-dim); font-size: 11.5px; }
 .fpl-mvp-pts { margin-left: auto; font-weight: 800; color: var(--accent); }
 
+/* ── recommendation against hindsight */
+.fpl-delta {
+  width: 100%; border-collapse: collapse; margin: 10px 0 14px; font-size: 13px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+}
+.fpl-delta th, .fpl-delta td { padding: 8px 12px; text-align: left; }
+.fpl-delta thead th {
+  font-size: 11px; text-transform: uppercase; letter-spacing: .6px;
+  color: var(--text-dim); background: var(--bg-2); font-weight: 700;
+}
+.fpl-delta tbody th { font-weight: 700; color: var(--text); }
+.fpl-delta tbody tr + tr { border-top: 1px solid var(--line); }
+.fpl-delta .num { font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; width: 6em; }
+.fpl-delta .note { color: var(--text-dim); font-size: 12px; }
+/* the gap is the number the section exists for */
+.fpl-delta .delta-row { background: rgba(255, 194, 71, .08); }
+.fpl-delta .delta-row th, .fpl-delta .delta-row .num { color: var(--warn); }
+.fpl-note { margin-top: 0; }
+/* a player who never came on */
+.fpl-marker.blank { opacity: .55; }
+.fpl-marker.blank .pts { color: var(--text-faint); }
 .fpl-pitch { aspect-ratio: 68 / 104; margin: 0 auto; max-width: 360px; }
 .fpl-marker {
   position: absolute; transform: translate(-50%, -50%);

@@ -873,9 +873,20 @@ const feeds = createFeeds({
  * to anyone's squad, so — like `feeds` — it is fetched once here and fanned
  * out over the socket everyone is already on.
  */
+// The recommendation has to be written down before a gameweek is played, or
+// marking it afterwards proves nothing — so it needs somewhere that survives a
+// restart. Its own single-row table, well away from the board.
+const fplStore = createStore({
+  databaseUrl: process.env.DATABASE_URL,
+  file: path.join(DATA_DIR, 'fpl-review.json'),
+  table: 'fpl_review',
+  log: (msg) => console.error(msg),
+});
+
 const fplBoard = createFplBoard({
   isWatched: () => online.size > 0,
   onUpdate: () => io.emit('fpl', fplBoard.snapshot()),
+  store: fplStore,
 });
 
 server.listen(PORT, () => {

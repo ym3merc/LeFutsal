@@ -23,10 +23,11 @@ const WRITE_DEBOUNCE_MS = 400;
  * @param {string} opts.file           Path to the JSON file used in file mode.
  * @param {(msg: string) => void} [opts.log]
  * @param {object} [opts.client]       Injected pg client, for tests.
+ * @param {string} [opts.table]        Postgres table; each store owns one single-row table.
  */
-export function createStore({ databaseUrl, file, log = () => {}, client }) {
+export function createStore({ databaseUrl, file, log = () => {}, client, table = 'board' }) {
   return databaseUrl || client
-    ? postgresStore({ databaseUrl, log, client })
+    ? postgresStore({ databaseUrl, log, client, table })
     : fileStore({ file, log });
 }
 
@@ -81,21 +82,31 @@ function fileStore({ file, log }) {
 
 /* ──────────────────────────────────────────────────────────── postgres */
 
-const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS board (
+// A table name is spliced into SQL rather than bound, so it may only ever be
+// a plain identifier. Call sites are all in this repo; this is here to keep it
+// that way.
+const safeTable = (name) => {
+  if (!/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`unsafe table name: ${name}`);
+  return name;
+};
+
+const schemaFor = (table) => `
+  CREATE TABLE IF NOT EXISTS ${table} (
     id         integer PRIMARY KEY DEFAULT 1,
     state      jsonb NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT board_is_a_single_row CHECK (id = 1)
+    CONSTRAINT ${table}_is_a_single_row CHECK (id = 1)
   );
 `;
 
-const UPSERT = `
-  INSERT INTO board (id, state, updated_at) VALUES (1, $1, now())
+const upsertFor = (table) => `
+  INSERT INTO ${table} (id, state, updated_at) VALUES (1, $1, now())
   ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, updated_at = now();
 `;
 
-function postgresStore({ databaseUrl, log, client: injected }) {
+function postgresStore({ databaseUrl, log, client: injected, table = 'board' }) {
+  const SCHEMA = schemaFor(safeTable(table));
+  const UPSERT = upsertFor(table);
   let client = injected ?? null;
   let ready = null;
   let timer = null;
@@ -177,7 +188,7 @@ function postgresStore({ databaseUrl, log, client: injected }) {
 
     async load() {
       const c = await ensure();
-      const { rows } = await c.query('SELECT state FROM board WHERE id = 1');
+      const { rows } = await c.query(`SELECT state FROM ${table} WHERE id = 1`);
       return rows.length ? rows[0].state : null;
     },
 

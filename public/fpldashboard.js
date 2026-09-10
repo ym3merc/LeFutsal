@@ -107,6 +107,110 @@ function miniTable(title, players, valueKey, valueLabel) {
   </div>`;
 }
 
+/* ─────────────────────────────────────── how last week's advice actually did */
+
+/** "4-4-2" from a shape, matching how the projection cards label theirs. */
+const shapeLabel = (shape) => (shape ? `${shape.def}-${shape.mid}-${shape.fwd}` : '');
+/** A pitch drawn from a plain list of players, scored on whatever gwProj holds. */
+function reviewPitch(xi) {
+  const byPos = { GKP: [], DEF: [], MID: [], FWD: [] };
+  for (const p of xi.players) byPos[p.pos]?.push(p);
+  const markers = [];
+  let shirt = 1;
+  const busiest = Math.max(...Object.values(byPos).map((r) => r.length));
+  for (const pos of ['GKP', 'DEF', 'MID', 'FWD']) {
+    const row = [...byPos[pos]].sort((a, b) => b.gwProj - a.gwProj);
+    const xs = rowX(row.length);
+    row.forEach((p, i) => markers.push(reviewMarker({
+      ...p, x: xs[i], y: ROW_Y[pos], number: shirt++,
+    })));
+  }
+  return `<div class="pitch fpl-pitch" data-view="vertical" style="--fpl-card:${CARD_W[busiest] ?? 58}px">
+    ${pitchMarkings('vertical', 104 / 68)}
+    ${markers.join('')}
+  </div>`;
+}
+
+/** Actual points on the plate; a player who never came on is greyed. */
+function reviewMarker(p) {
+  const blank = (p.minutes ?? 0) === 0;
+  const said = p.projected == null ? '' : ` · ${p.projected} projected`;
+  const title = `${p.number}. ${p.name} (${p.team}) · ${p.gwProj} pts${said}` +
+    (blank ? ' · did not play' : '');
+  return `<div class="fpl-marker${blank ? ' blank' : ''}" style="left:${p.x}%; top:${p.y}%"
+       title="${esc(title)}">
+    <div class="fpl-kit">${shirtSVG(p.team, { label: p.number })}</div>
+    <div class="fpl-plate">
+      <span class="nm">${esc(p.name)}</span>
+      <span class="fx">${esc(p.team)}</span>
+      <span class="pts">${p.gwProj} pts</span>
+    </div>
+  </div>`;
+}
+
+/**
+ * Recommendation against perfect hindsight, for the gameweek just played.
+ *
+ * The left pitch is the best XI that could have been picked knowing the
+ * results; the right is what was actually advised beforehand. The gap is the
+ * point of the exercise — and it will never be zero, because the left-hand
+ * side is chosen with information nobody had at the deadline.
+ */
+function reviewSection(review) {
+  if (!review) return '';
+  const { best, recommended, delta } = review;
+  const status = review.dataChecked ? 'final'
+    : review.finished ? 'provisional — bonus points still to be confirmed'
+    : 'in progress';
+
+  const rows = recommended
+    ? [
+        ['Recommended XI', recommended.points, `${recommended.projected} projected`],
+        ['Best possible XI', best.points, 'chosen with hindsight'],
+        ['Difference', delta, `${best.points ? Math.round((recommended.points / best.points) * 100) : 0}% of the maximum`],
+      ]
+    : [['Best possible XI', best.points, 'chosen with hindsight']];
+
+  const table = `<table class="fpl-delta">
+    <thead><tr><th>Team</th><th>Points</th><th>Notes</th></tr></thead>
+    <tbody>${rows.map(([label, pts, note], i) => `
+      <tr class="${label === 'Difference' ? 'delta-row' : ''}">
+        <th scope="row">${esc(label)}</th>
+        <td class="num">${label === 'Difference' && pts > 0 ? '+' : ''}${pts}</td>
+        <td class="note">${esc(note)}</td>
+      </tr>`).join('')}</tbody>
+  </table>`;
+
+  const missing = recommended ? '' : `<p class="fpl-sub fpl-note">No recommendation was on record for
+    ${esc(review.name)} — the board writes one down before each deadline, so the comparison starts
+    from the next gameweek it sees through.</p>`;
+
+  return `<section class="fpl-section">
+    <h3>${esc(review.name)}: advice vs the best that was available</h3>
+    <p class="fpl-sub">Scored on what the players actually got (${esc(status)}). Only the gameweek just
+      played is kept — this is a scorecard for the week, not a season archive.</p>
+    ${table}
+    ${missing}
+    <div class="fpl-xi-grid">
+      <article class="fpl-xi-card">
+        <header class="fpl-xi-head">
+          <span class="fpl-xi-gw">Best possible</span>
+          <span class="fpl-xi-shape">${esc(shapeLabel(best.shape))}</span>
+          <span class="fpl-xi-tot">${best.points} pts</span>
+        </header>
+        ${reviewPitch(best)}
+      </article>
+      ${recommended ? `<article class="fpl-xi-card">
+        <header class="fpl-xi-head">
+          <span class="fpl-xi-gw">Recommended</span>
+          <span class="fpl-xi-shape">${esc(shapeLabel(recommended.shape))}</span>
+          <span class="fpl-xi-tot">${recommended.points} pts</span>
+        </header>
+        ${reviewPitch(recommended)}
+      </article>` : ''}
+    </div>
+  </section>`;
+}
 /* ─────────────────────────────────────────────────────── the best-XI pitch */
 // Purely visual placement — FPL only tells us DEF/MID/FWD, not a side, so each
 // row is just spread evenly left to right. No drag, no clash logic: the
@@ -229,6 +333,8 @@ export function renderFplDashboard(data) {
       </div>
       <div class="fpl-deadline">${esc(deadlineLine(data.deadline))}</div>
     </div>
+
+    ${reviewSection(data.review)}
 
     <section class="fpl-section fpl-xi-section">
       <h3>Statistical best XI</h3>

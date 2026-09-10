@@ -113,12 +113,22 @@ function miniTable(title, players, valueKey, valueLabel) {
 // optimiser always hands back an exact, valid count for the slots it fills.
 const ROW_Y = { GKP: 91, DEF: 70, MID: 46, FWD: 18 };
 
+/**
+ * Where the players in one row sit across the pitch.
+ *
+ * A five-man midfield at the margin a back three wants is five markers fighting
+ * for the same space, so a fuller row is given more of the width to spread
+ * across — and, in CARD_W below, less width each.
+ */
 function rowX(n) {
   if (n <= 1) return [50];
-  const margin = 13;
+  const margin = n >= 5 ? 8 : n === 4 ? 11 : 15;
   const step = (100 - margin * 2) / (n - 1);
   return Array.from({ length: n }, (_, i) => margin + step * i);
 }
+
+/** How wide a marker may be, given the busiest row on the pitch. */
+const CARD_W = { 1: 78, 2: 78, 3: 76, 4: 66, 5: 58 };
 
 /**
  * One player on the best-XI pitch: their club's shirt, their name, and who
@@ -128,7 +138,7 @@ function rowX(n) {
  */
 function xiMarker(p) {
   const zNote = p.gwZ ? `${p.gwZ > 0 ? '+' : ''}${p.gwZ}σ vs position avg` : '';
-  const title = [`${p.name} (${p.team})`, `${p.gwProj} xPts`,
+  const title = [`${p.number}. ${p.name} (${p.team})`, `${p.gwProj} xPts`,
                  `${p.confidence}% availability`, zNote].filter(Boolean).join(' · ');
   // "SUN (A)" — the opponent, and whether it is away.
   const fixture = (p.gwOpponents ?? [])
@@ -136,7 +146,7 @@ function xiMarker(p) {
     .map((o) => (/\(A\)$/.test(o) ? o : `${o} (H)`))
     .join(', ');
   return `<div class="fpl-marker" style="left:${p.x}%; top:${p.y}%" title="${esc(title)}">
-    <div class="fpl-kit">${shirtSVG(p.team)}</div>
+    <div class="fpl-kit">${shirtSVG(p.team, { label: p.number })}</div>
     <div class="fpl-plate">
       <span class="nm">${esc(p.name)}</span>
       <span class="fx">${esc(fixture || p.team)}</span>
@@ -149,12 +159,18 @@ function xiPitch(bestXI) {
   const byPos = { GKP: [], DEF: [], MID: [], FWD: [] };
   for (const p of bestXI.players) byPos[p.pos]?.push(p);
   const markers = [];
+  // Numbered the way a team sheet is, from the back: the keeper is 1, then out
+  // through the defence to the forwards. FPL's own squad_number is null for
+  // every player in the API, so there is no real number to print.
+  let shirt = 1;
+  const busiest = Math.max(...Object.values(byPos).map((r) => r.length));
   for (const pos of ['GKP', 'DEF', 'MID', 'FWD']) {
     const row = [...byPos[pos]].sort((a, b) => b.gwProj - a.gwProj);
     const xs = rowX(row.length);
-    row.forEach((p, i) => markers.push(xiMarker({ ...p, x: xs[i], y: ROW_Y[pos] })));
+    row.forEach((p, i) => markers.push(xiMarker({ ...p, x: xs[i], y: ROW_Y[pos], number: shirt++ })));
   }
-  return `<div class="pitch fpl-pitch" data-view="vertical">
+  const cardW = CARD_W[busiest] ?? 58;
+  return `<div class="pitch fpl-pitch" data-view="vertical" style="--fpl-card:${cardW}px">
     ${pitchMarkings('vertical', 104 / 68)}
     ${markers.join('')}
   </div>`;

@@ -147,6 +147,14 @@ ok('the gameweek MVP carries a z-score against their position\'s field',
   const svg = shirtSVG('NEW', { label: '9' });
   ok('a striped club draws its stripes', svg.includes(KITS.NEW.stripe));
   ok('the shirt carries its label', svg.includes('>9<'));
+  ok('the number is outlined so it survives stripes',
+    /paint-order:stroke/.test(svg) && /stroke-width="3"/.test(svg));
+  ok('a shirt with no number draws no text', !/<text/.test(shirtSVG('CHE')));
+  {
+    const { haloOn, KITS: K2 } = await import('../public/kits.js');
+    ok('a light-ink shirt gets a dark halo', haloOn(K2.CHE).startsWith('rgba(0,0,0'), haloOn(K2.CHE));
+    ok('a dark-ink shirt gets a light halo', haloOn(K2.TOT).startsWith('rgba(255'), haloOn(K2.TOT));
+  }
   ok('two shirts on one page get different clip ids',
     shirtSVG('NEW').match(/id="(k[^"]+)"/)[1] !== shirtSVG('NEW').match(/id="(k[^"]+)"/)[1]);
 

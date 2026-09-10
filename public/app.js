@@ -145,7 +145,12 @@ function connect() {
   // Kept out of `render`: the outside world arriving must never redraw the board
   // under somebody mid-drag, and a bad feed must not be able to blank the sheet.
   socket.on('feeds', (f) => { try { renderFeeds(f); } catch (err) { console.warn('[feeds]', err); } });
-  socket.on('fpl', (f) => { try { renderFplDashboard(f); } catch (err) { console.warn('[fpl]', err); } });
+  socket.on('fpl', (f) => {
+    try {
+      renderFplDashboard(f);
+      fitNames($('#fplView'));       // the same shrink-to-fit the board uses
+    } catch (err) { console.warn('[fpl]', err); }
+  });
   socket.on('full', (d) => {
     // Tear the live wiring down first — this screen throws the app's DOM away, and
     // any handler still running would be reaching for elements that no longer exist.
@@ -255,6 +260,9 @@ function buildStaticUI() {
     $$('#tabSwitch .vs-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
     $('.layout').hidden = showFpl;
     $('#fplView').hidden = !showFpl;
+    // A hidden element measures zero, so nothing looks too wide while the tab
+    // is away — the names have to be fitted once it is actually on screen.
+    if (showFpl) fitNames($('#fplView'));
   });
 
   const menu = $('#menuSheet');
@@ -815,12 +823,19 @@ function fitPitch(node, a) {
  * anybody picking teams; a point smaller and spelled out is. Only the names
  * that actually overflow are touched, so everyone else stays at full size.
  */
-const NAME_SIZES = [13, 12, 11, 10, 9];
-function fitNames(pitch) {
-  for (const nm of pitch.querySelectorAll('.slot .nm')) {
+/**
+ * Shrink any name that does not fit, rather than cutting it off.
+ *
+ * Steps down from whatever size the element was given, so the same pass works
+ * on the team sheet's plates and the FPL pitch's smaller ones without either
+ * needing to know the other's type scale. "Ødegaa…" is no use to anybody
+ * picking a side; a point smaller and spelled out is.
+ */
+function fitNames(root) {
+  for (const nm of root.querySelectorAll('.nm')) {
     nm.style.fontSize = '';
-    for (const size of NAME_SIZES) {
-      if (nm.scrollWidth <= nm.clientWidth + 1) break;
+    const base = parseFloat(getComputedStyle(nm).fontSize) || 13;
+    for (let size = base - 0.5; size >= 8 && nm.scrollWidth > nm.clientWidth + 1; size -= 0.5) {
       nm.style.fontSize = `${size}px`;
     }
   }

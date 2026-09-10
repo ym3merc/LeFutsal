@@ -71,6 +71,16 @@ const luminance = (hex) => {
 /** Black or white, whichever can actually be read on this shirt. */
 export const inkOn = (kit) => kit.ink ?? (luminance(kit.shirt) > 0.45 ? '#111827' : '#FFFFFF');
 
+/**
+ * The colour drawn *behind* the number, as a thin outline.
+ *
+ * A striped shirt has no single background to contrast against — a number
+ * that reads on Newcastle's black stripe vanishes on the white one beside it.
+ * Outlining it in the opposite of its own ink means it stays legible wherever
+ * on the shirt it happens to fall.
+ */
+export const haloOn = (kit) => (inkOn(kit) === '#FFFFFF' ? 'rgba(0,0,0,.75)' : 'rgba(255,255,255,.85)');
+
 /** A white kit needs an outline or it disappears into the pitch lines. */
 const edgeOn = (kit) => (luminance(kit.shirt) > 0.7 ? 'rgba(15,23,42,.45)' : 'rgba(0,0,0,.35)');
 
@@ -105,7 +115,9 @@ export function shirtSVG(short, { size = 46, label = '' } = {}) {
     ${sleeves}
     <path d="${body}" fill="none" stroke="${edgeOn(kit)}" stroke-width="1.1" stroke-linejoin="round"/>
     <path d="M18.5 4 Q24 8.5 29.5 4 L27.5 8.5 Q24 11 20.5 8.5 Z" fill="rgba(0,0,0,.28)"/>
-    ${label ? `<text x="24" y="34" text-anchor="middle" font-size="15" font-weight="800"
-       fill="${inkOn(kit)}">${String(label)}</text>` : ''}
+    ${label === '' || label == null ? '' : `<text x="24" y="35" text-anchor="middle"
+       font-size="17" font-weight="800" fill="${inkOn(kit)}"
+       style="paint-order:stroke" stroke="${haloOn(kit)}" stroke-width="3"
+       stroke-linejoin="round">${String(label)}</text>`}
   </svg>`;
 }

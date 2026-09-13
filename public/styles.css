@@ -1147,3 +1147,102 @@ button, input, select, textarea { font: inherit; color: inherit; }
   letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
 }
 .fpl-plate .pts { display: block; font-size: 9px; font-weight: 800; color: #0b5e3c; line-height: 1.2; }
+
+/* ══════════════════════════════════════════════ the model's own scorecard */
+/* The section that marks the advice. Deliberately the plainest thing on the
+   page: a report card that looks like a sales pitch is not a report card. */
+.fpl-score-top {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 12px 0 4px;
+}
+.fpl-stat {
+  background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 2px;
+}
+.fpl-stat .v {
+  font-size: 21px; font-weight: 800; color: var(--accent); letter-spacing: -.5px;
+  font-variant-numeric: tabular-nums; line-height: 1.1;
+}
+.fpl-stat .v em { font-size: 12px; font-weight: 700; color: var(--text-faint); font-style: normal; }
+.fpl-stat .k { font-size: 10.5px; color: var(--text-dim); line-height: 1.3; }
+
+/* where the blend sits between the two models, and why */
+.fpl-blend {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 12px 0; padding: 10px 12px;
+  background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px;
+}
+.fpl-blend-end { font-size: 10.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--text-faint); }
+.fpl-blend-track {
+  position: relative; flex: 1 1 160px; height: 6px; border-radius: 3px;
+  background: linear-gradient(90deg, var(--panel-2), var(--accent));
+}
+/* the fitted weight */
+.fpl-blend-track i {
+  position: absolute; top: 50%; width: 12px; height: 12px; border-radius: 50%;
+  transform: translate(-50%, -50%); background: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, .5);
+}
+/* where it started, so a move is visible as a move */
+.fpl-blend-track b {
+  position: absolute; top: -3px; width: 1px; height: 12px; background: var(--text-faint); opacity: .7;
+}
+.fpl-blend-read { font-size: 12px; font-weight: 700; display: flex; flex-direction: column; }
+.fpl-blend-read em { font-size: 10.5px; font-weight: 400; font-style: normal; color: var(--text-dim); }
+
+.fpl-models { margin-top: 6px; }
+.fpl-models tbody th { text-align: left; font-weight: 700; font-size: 12px; padding: 7px 8px; }
+.fpl-models tbody th em {
+  display: block; font-style: normal; font-weight: 400; font-size: 10.5px; color: var(--text-dim);
+  white-space: normal;
+}
+.fpl-models .num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; padding: 7px 8px; }
+.fpl-models tbody tr + tr { border-top: 1px solid var(--line); }
+.fpl-models .lead { background: rgba(55, 214, 122, .07); }
+.fpl-models .lead .num { color: var(--accent); }
+.of { color: var(--text-faint); font-weight: 400; font-size: 10.5px; }
+
+/* week by week: the bar's length is what was available, the fill is what was advised */
+.fpl-trend { margin-top: 14px; display: flex; flex-direction: column; gap: 3px; }
+.fpl-trend-head {
+  display: flex; justify-content: space-between;
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--text-faint);
+  padding-bottom: 4px;
+}
+.fpl-trend-row { display: grid; grid-template-columns: 44px 1fr 46px; gap: 8px; align-items: center; }
+.fpl-trend-gw { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.fpl-trend-bar {
+  position: relative; height: 18px; border-radius: 4px; background: var(--panel-2);
+  border: 1px solid var(--line); min-width: 40px;
+}
+.fpl-trend-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px 0 0 3px; background: var(--accent); opacity: .8; }
+.fpl-trend-bar b {
+  position: absolute; left: 6px; top: 50%; transform: translateY(-50%);
+  font-size: 10.5px; font-weight: 800; color: var(--accent-ink); font-variant-numeric: tabular-nums;
+}
+.fpl-trend-bar u {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%); text-decoration: none;
+  font-size: 10.5px; color: var(--text-dim); font-variant-numeric: tabular-nums;
+}
+.fpl-trend-pct { font-size: 11px; font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
+.fpl-trend-pct.good { color: var(--accent); }
+.fpl-trend-pct.fair { color: var(--warn); }
+.fpl-trend-pct.poor { color: var(--danger); }
+.fpl-prov { margin-top: 12px; font-size: 11px; color: var(--text-faint); }
+
+/* the moneyball board */
+.fpl-mb .fpl-pos-tag {
+  margin-left: 5px; font-size: 9px; font-weight: 700; letter-spacing: .4px;
+  color: var(--text-faint); background: var(--bg-2); border-radius: 4px; padding: 1px 4px;
+}
+.fpl-pos-card .fpl-sub { margin: -4px 0 8px; }
+
+@media (max-width: 860px) {
+  .fpl-score-top { grid-template-columns: 1fr 1fr; }
+}
+/* the two per-90 rates that decide a projection, labelled in place */
+.fpl-rates { white-space: nowrap; }
+.fpl-rates span { display: inline-block; margin-left: 9px; font-variant-numeric: tabular-nums; }
+.fpl-rates span:first-child { margin-left: 0; }
+.fpl-rates em {
+  font-style: normal; font-size: 9px; font-weight: 700; letter-spacing: .3px;
+  color: var(--text-faint); margin-left: 3px;
+}

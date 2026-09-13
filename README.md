@@ -228,6 +228,33 @@ still shows as overlapping discs with a warning.
 > templates. The share link is the only route that actually reaches a group, so that's
 > what this uses.
 
+## The FPL dashboard, and the model that marks itself
+
+A second tab, well away from the team sheet: general Fantasy Premier League advice for
+the next two gameweeks, built from the public FPL API and belonging to nobody's squad.
+
+What makes it worth a look is that it keeps score of itself. Two models run over the
+same data — one reading recent points, one reading the underlying game metrics that
+produce points (expected goals and assists, expected goals conceded, saves, defensive
+contributions, each converted at FPL's own scoring rate). Before every deadline the
+board writes down the XI it would pick. Once the results are final it marks that XI
+against the best XI that was actually available, files the result for the season, and
+re-fits the weight between the two models on what has genuinely been working.
+
+The scorecard at the top of the tab is the honest version of the whole thing: how much
+of the available maximum the advice has captured, week by week, and which model has been
+earning its place. It runs on the poll that was already there — no scheduler, no worker,
+no key.
+
+The full write-up — data sources, the maths, the open connectors that are and are not
+wired in, and how to backtest it over past seasons — is in
+[`docs/fpl-moneyball.md`](docs/fpl-moneyball.md).
+
+```bash
+npm run backtest -- --selftest        # replays a synthetic season; needs no network
+npm run backtest -- --season 2023-24  # replays a real one from the open archive
+```
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -315,6 +342,20 @@ colours are refused, that shirt initials pick the readable ink for each kit and 
 4.5:1 contrast, and that the daily musing is stable within a day, steps forward, and
 wraps around after a year without running out.
 
+`test/metrics.js` needs nothing running. It checks that a hot fortnight is shrunk toward
+the positional average while a full season is left alone, that an ever-present, a
+substitute and an injured player get the minutes they deserve, that a projection's parts
+add up to its total, that a defender behind a stingy side is worth more than one behind a
+leaky side *because of the clean sheet*, and that a payload with nothing in it yet
+produces numbers rather than exceptions.
+
+`test/ledger.js` needs nothing running. It checks the rank-correlation and error measures,
+that a gameweek is marked against a ceiling drawn from the whole league (so a player the
+model never considered still counts against it), that the record is pruned to a rolling
+window, that nothing is re-fitted until there is enough to fit, and — the long one — that
+a synthetic season played out week after week across restarts gets marked unattended and
+pulls the blend toward the model that was actually predicting results.
+
 `test/capacity.js` needs the server up. It checks a wrong code is rejected, sockets
 without a session are refused, the board fills to exactly 16 distinct people, number 17
 is turned away, an edit by one person reaches the others, and duplicate names are
@@ -326,6 +367,15 @@ refused.
 server.js              Express + Socket.IO. Holds the board, validates every change.
 storage.js             Where the board is kept: a JSON file by default, or Postgres
                        when DATABASE_URL is set. Writes are debounced and retried.
+fpl.js                 The FPL dashboard: both projection models, the best-XI
+                       optimiser, and the poll that advises, marks and re-fits.
+metrics.js             Moneyball: per-90 game metrics, shrunk toward the position and
+                       priced at FPL's own scoring rates.
+ledger.js              The season's record — marking each gameweek against the best XI
+                       available, and re-fitting the blend on what worked.
+connectors.js          ClubElo, and the note on which open football sources are wired
+                       in and which are deliberately not.
+scripts/backtest.js    Replays a finished season through the live code.
 public/formations.js   Positions, their homes, formation anchors, and the layout
                        that turns a squad into points on a pitch.
 public/teams.js        Kit palette and the contrast rules for shirt initials.
@@ -333,6 +383,8 @@ public/facts.js        The daily musings and the day-based picker.
 public/app.js          Rendering, drag & drop, balance analysis, share, PNG export.
 public/styles.css      Everything visual.
 test/positions.js      Unit tests for the position model.
+test/metrics.js        Unit tests for the moneyball engine.
+test/ledger.js         Marking, the season record, and the whole weekly loop.
 test/capacity.js       Live-server tests for auth, capacity and collaboration.
 data/state.json        The current board (written a moment after each change).
 data/config.json       Generated access code and session secret.

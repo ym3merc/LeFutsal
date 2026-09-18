@@ -1117,6 +1117,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* the gap is the number the section exists for */
 .fpl-delta .delta-row { background: rgba(255, 194, 71, .08); }
 .fpl-delta .delta-row th, .fpl-delta .delta-row .num { color: var(--warn); }
+/* the season record: same table, one row per gameweek */
+.fpl-history thead th.num { text-align: right; }
+.fpl-history .gap { color: var(--warn); }
+.fpl-history tfoot tr { border-top: 2px solid var(--line); background: var(--bg-2); }
+.fpl-history tfoot th, .fpl-history tfoot td { font-weight: 800; }
+.fpl-prov { font-style: normal; font-size: 10px; font-weight: 600; color: var(--text-faint); }
 .fpl-note { margin-top: 0; }
 /* a player who never came on */
 .fpl-marker.blank { opacity: .55; }

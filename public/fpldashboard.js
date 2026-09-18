@@ -211,6 +211,44 @@ function reviewSection(review) {
     </div>
   </section>`;
 }
+/**
+ * The season record: one row per gameweek that has been marked.
+ *
+ * The weekly card above only ever shows the week just played; this is the
+ * series it belongs to, and the column to watch is the last one — the whole
+ * point of the exercise is to walk that gap towards zero week on week.
+ */
+function historySection(rows) {
+  if (!rows?.length) return '';
+  const totalRec = round1(rows.reduce((n, r) => n + r.recommended, 0));
+  const totalBest = round1(rows.reduce((n, r) => n + r.best, 0));
+
+  const body = rows.map((r) => `<tr>
+    <th scope="row">GW${r.gw}${r.final ? '' : ' <i class="fpl-prov">provisional</i>'}</th>
+    <td class="num">${r.recommended}</td>
+    <td class="num">${r.best}</td>
+    <td class="num gap">${r.recommended - r.best > 0 ? '+' : ''}${round1(r.recommended - r.best)}</td>
+  </tr>`).join('');
+
+  return `<section class="fpl-section">
+    <h3>Week on week: advice vs the maximum</h3>
+    <p class="fpl-sub">Every gameweek the board has scored itself on, kept so the gap can be tracked
+      rather than re-read each Sunday.</p>
+    <div class="scrollx"><table class="fpl-delta fpl-history">
+      <thead><tr><th>Game week</th><th class="num">Recommended</th><th class="num">Best possible</th><th class="num">Difference</th></tr></thead>
+      <tbody>${body}</tbody>
+      <tfoot><tr>
+        <th scope="row">Season</th>
+        <td class="num">${totalRec}</td>
+        <td class="num">${totalBest}</td>
+        <td class="num gap">${round1(totalRec - totalBest)}</td>
+      </tr></tfoot>
+    </table></div>
+  </section>`;
+}
+
+const round1 = (n) => Math.round(n * 10) / 10;
+
 /* ─────────────────────────────────────────────────────── the best-XI pitch */
 // Purely visual placement — FPL only tells us DEF/MID/FWD, not a side, so each
 // row is just spread evenly left to right. No drag, no clash logic: the
@@ -335,6 +373,8 @@ export function renderFplDashboard(data) {
     </div>
 
     ${reviewSection(data.review)}
+
+    ${historySection(data.history)}
 
     <section class="fpl-section fpl-xi-section">
       <h3>Statistical best XI</h3>

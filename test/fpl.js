@@ -3,7 +3,7 @@
 //
 //   node test/fpl.js
 
-import { computeDashboard, computeReview } from '../fpl.js';
+import { computeDashboard, computeReview, mergeHistory, historyRows } from '../fpl.js';
 
 const results = [];
 const ok = (label, pass, extra = '') => {
@@ -240,6 +240,28 @@ ok('the gameweek MVP carries a z-score against their position\'s field',
   // Nothing to review before a season starts.
   ok('no current gameweek means no review',
     computeReview({ ...reviewBootstrap, events: [] }, perfect) === null);
+
+  /* ── the season record ─────────────────────────────────────────────────
+   * One row per gameweek, rewritten while provisional, and older weeks kept
+   * even though the snapshots behind them are pruned away. */
+  const h1 = mergeHistory({}, poor);
+  ok('a marked gameweek becomes a row', h1[7].recommended === poor.recommended.points
+    && h1[7].best === poor.best.points, JSON.stringify(h1[7]));
+  ok('re-scoring the same, unchanged gameweek writes nothing',
+    mergeHistory(h1, poor) === null);
+
+  // The week is scored as soon as it finishes and re-scored once bonus points
+  // are confirmed; the confirmed figure must replace the provisional row.
+  const h2 = mergeHistory({ ...h1, 7: { ...h1[7], recommended: 1, final: false } }, poor);
+  ok('a confirmed score replaces the provisional row rather than adding one',
+    Object.keys(h2).length === 1 && h2[7].final === true && h2[7].recommended === poor.recommended.points,
+    JSON.stringify(h2[7]));
+
+  const h3 = mergeHistory({ ...h1, 6: { gw: 6, recommended: 40, best: 90, delta: -50, final: true } }, spotOn);
+  ok('an older gameweek stays in the record', historyRows(h3).map((r) => r.gw).join(',') === '6,7',
+    historyRows(h3).map((r) => r.gw).join(','));
+  ok('the record reads oldest gameweek first', historyRows(h3)[0].gw === 6);
+  ok('a review with nothing on record adds no row', mergeHistory({}, noSnapshot) === null);
 }
 
 const passed = results.filter(Boolean).length;

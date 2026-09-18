@@ -250,6 +250,36 @@ export function computeReview(bootstrap, snapshot) {
     captured: Boolean(recommended),
   };
 }
+/**
+ * Fold one gameweek's review into the season record, or `null` if it adds
+ * nothing new.
+ *
+ * One row per gameweek, rewritten while the week is still provisional and
+ * frozen once FPL marks it data-checked. Keeping it as a map keyed by
+ * gameweek makes a re-poll idempotent — the same week can be scored a dozen
+ * times on a Sunday and still occupy one row.
+ */
+export function mergeHistory(history, review) {
+  if (!review?.recommended) return null;
+  const row = {
+    gw: review.gw,
+    name: review.name,
+    recommended: review.recommended.points,
+    best: review.best.points,
+    delta: review.delta,
+    final: review.dataChecked === true,
+  };
+  const prev = history[row.gw];
+  if (prev && prev.recommended === row.recommended && prev.best === row.best && prev.final === row.final) {
+    return null;
+  }
+  return { ...history, [row.gw]: row };
+}
+
+/** The season record as a table reads it: oldest gameweek first. */
+export const historyRows = (history) =>
+  Object.values(history ?? {}).sort((a, b) => a.gw - b.gw);
+
 /** Formation shapes FPL itself allows: outfield defender/midfielder/forward counts summing to 10. */
 const FPL_SHAPES = [
   { def: 3, mid: 4, fwd: 3 }, { def: 3, mid: 5, fwd: 2 },
@@ -379,6 +409,10 @@ export function createFplBoard({
   const state = { dashboard: null, review: null, error: null };
   // gw -> snapshot, pruned to the gameweek under review and the next one.
   let snapshots = {};
+  // gw -> { recommended, best, delta }. Never pruned: the pitches are a weekly
+  // scorecard, but the two numbers are the season-long record the advice is
+  // meant to be tuned against.
+  let history = {};
   let timer = null;
 
   const reviewGw = (bootstrap) =>
@@ -389,7 +423,7 @@ export function createFplBoard({
     const keep = reviewGw(bootstrap);
     snapshots = Object.fromEntries(
       Object.entries(snapshots).filter(([gw]) => keep === null || Number(gw) >= keep));
-    try { await store?.save(snapshots); } catch (err) { console.warn(`[fpl] could not save: ${err.message}`); }
+    try { await store?.save({ snapshots, history }); } catch (err) { console.warn(`[fpl] could not save: ${err.message}`); }
   }
 
   async function fetchJson(url) {
@@ -420,6 +454,8 @@ export function createFplBoard({
       }
 
       state.review = computeReview(bootstrap, snapshots[reviewGw(bootstrap)]);
+      const merged = mergeHistory(history, state.review);
+      if (merged) { history = merged; await persist(bootstrap); }
       state.error = null;
       onUpdate();
     } catch (err) {
@@ -451,13 +487,17 @@ export function createFplBoard({
 
   return {
     snapshot: () => (state.dashboard
-      ? { ready: true, ...state.dashboard, review: state.review }
+      ? { ready: true, ...state.dashboard, review: state.review, history: historyRows(history) }
       : { ready: false, error: state.error }),
     wake() { if (!state.dashboard) poll(); },
     async start() {
       try {
         const saved = await store?.load();
-        if (saved && typeof saved === 'object') snapshots = saved;
+        // Older deploys wrote the snapshot map alone, with no history beside it.
+        if (saved && typeof saved === 'object') {
+          snapshots = saved.snapshots ?? saved;
+          history = saved.history ?? {};
+        }
       } catch (err) {
         console.warn(`[fpl] could not read what was written down: ${err.message}`);
       }

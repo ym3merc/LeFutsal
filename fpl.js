@@ -50,6 +50,24 @@ export function computeDashboard(bootstrap, fixtures) {
     add(f.team_a, f.team_h, false);
   }
 
+  // The next five, for a player's own card. The two-gameweek window above is
+  // what the projections are built from; a fixture run is read five deep.
+  const next5 = new Map();
+  for (const f of [...fixtures].sort((a, b) => (a.event ?? 99) - (b.event ?? 99))) {
+    const add = (teamId, oppId, isHome) => {
+      const list = next5.get(teamId) ?? next5.set(teamId, []).get(teamId);
+      if (list.length >= 5) return;
+      list.push({
+        gw: f.event,
+        opponent: teams.get(oppId)?.short_name ?? '?',
+        home: isHome,
+        difficulty: isHome ? f.team_h_difficulty : f.team_a_difficulty,
+      });
+    };
+    add(f.team_h, f.team_a, true);
+    add(f.team_a, f.team_h, false);
+  }
+
   // Team form as a whole: FPL's own blended home/away strength rating, ranked,
   // each with what the two gameweeks actually hold for them. (FPL's separate
   // attack/defence strength fields are unpopulated this season — every team
@@ -61,6 +79,7 @@ export function computeDashboard(bootstrap, fixtures) {
       short: t.short_name,
       overall: round1((t.strength_overall_home + t.strength_overall_away) / 2),
       fixtures: (byTeam.get(t.id) || []).sort((a, b) => a.gw - b.gw),
+      next5: next5.get(t.id) || [],
     }))
     .sort((a, b) => b.overall - a.overall)
     .map((t, i) => ({ ...t, rank: i + 1 }));
@@ -212,6 +231,11 @@ export function computeReview(bootstrap, snapshot) {
     price: e.now_cost / 10,
     minutes: e.minutes,
     gwProj: e.event_points ?? 0,          // what they actually got, scored the same way
+    // Carried so a player tapped out of a reviewed XI has a card worth reading;
+    // most of them are nowhere near the ranked lists the dashboard returns.
+    ownership: Number(e.selected_by_percent) || 0,
+    status: e.status,
+    news: String(e.news || '').slice(0, 140),
   });
 
   const played = elements.filter((e) => POSITION[e.element_type]).map(asPlayer);

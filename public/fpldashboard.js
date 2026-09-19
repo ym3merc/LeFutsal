@@ -67,8 +67,8 @@ function pickRow(p) {
   const badge = p.status !== 'a'
     ? `<span class="fpl-status fpl-status-${p.status}" title="${esc(p.news || STATUS_LABEL[p.status] || '')}">${STATUS_LABEL[p.status] ?? p.status}</span>`
     : '';
-  return `<tr>
-    <td class="fpl-pl">${esc(p.name)} ${badge}</td>
+  return `<tr class="fpl-tap" data-drill="player:${p.id}">
+    <td class="fpl-pl">${esc(p.name)} ${badge}<span class="r-go">›</span></td>
     <td class="fpl-tm">${esc(p.team)}</td>
     <td class="n">£${p.price.toFixed(1)}</td>
     ${p.byGw.map((g) => `<td class="n" title="${esc(g.opponents.join(', ') || 'no fixture')}">${g.proj || '—'}</td>`).join('')}
@@ -186,9 +186,13 @@ function kpiStrip(data) {
     : null;
   const barMax = Math.max(...history.slice(-8).map((r) => r.best - r.recommended), 1);
 
+  // Each card is a button, because each one opens the sheet that explains it.
+  // The chevron says so before it is tapped rather than leaving it to be found.
+  const go = '<span class="k-go" aria-hidden="true">›</span>';
+
   // 1 — accuracy: the share of what was actually there that the advice took.
-  const accuracy = `<article class="fpl-kpi fpl-kpi-lead">
-    <div class="k-head"><span class="k-label">Recommendation accuracy</span>${last ? `<span class="k-when">GW${last.gw}</span>` : ''}</div>
+  const accuracy = `<button type="button" class="fpl-kpi fpl-kpi-lead" data-drill="post">
+    <div class="k-head"><span class="k-label">Recommendation accuracy</span>${last ? `<span class="k-when">GW${last.gw}</span>` : ''}${go}</div>
     ${acc == null
       ? `<div class="k-val">—</div>
          <div class="k-sub">Nothing marked yet. The board writes a recommendation down before each deadline
@@ -196,43 +200,43 @@ function kpiStrip(data) {
       : `<div class="k-val">${acc}<span class="k-unit">%</span>${deltaChip(acc - accuracyOf(prev), 'pts')}</div>
          <div class="k-sub">${last.recommended} of a possible ${last.best}${recent.length > 1 ? ` · ${recent.length}-week average ${avg}%` : ''}</div>
          ${sparkline(history)}`}
-  </article>`;
+  </button>`;
 
   // 2 — the same gap in points rather than as a share.
-  const left = `<article class="fpl-kpi">
-    <div class="k-head"><span class="k-label">Points left on table</span></div>
+  const left = `<button type="button" class="fpl-kpi" data-drill="post">
+    <div class="k-head"><span class="k-label">Points left on table</span>${go}</div>
     <div class="k-val small${gap == null ? '' : ' bad'}">${gap == null ? '—' : gap}</div>
     <div class="k-sub">vs the hindsight XI${widest && gap != null
       ? (gap >= widest.best - widest.recommended ? ' · the widest yet' : ` · narrower than GW${widest.gw}`) : ''}</div>
     ${history.length > 1 ? `<div class="k-bars">${history.slice(-8).map((r) => `<span title="GW${r.gw}: ${round1(r.best - r.recommended)} behind"><i style="height:${Math.max(10, ((r.best - r.recommended) / barMax) * 100)}%"></i></span>`).join('')}</div>` : ''}
-  </article>`;
+  </button>`;
 
   // 3 — what the coming week is projected to be worth. Compared against last
   // week's projection, never against last week's actual points: a projection
   // and a result are different units, and putting them on one bar would invent
   // a reading that means nothing.
-  const proj = `<article class="fpl-kpi">
-    <div class="k-head"><span class="k-label">GW${next?.gw ?? ''} best XI projection</span></div>
+  const proj = `<button type="button" class="fpl-kpi" data-drill="xi">
+    <div class="k-head"><span class="k-label">GW${next?.gw ?? ''} best XI projection</span>${go}</div>
     <div class="k-val small good">${xi ? xi.totalProj : '—'}${xi && last?.projected ? deltaChip(xi.totalProj - last.projected, 'xPts') : ''}</div>
     <div class="k-sub">xPts${after?.bestXI ? ` · GW${after.gw} sits at ${after.bestXI.totalProj}` : ''}</div>
     ${xi && last?.projected ? `<div class="k-note k-foot">GW${last.gw} was projected at ${last.projected} and returned ${last.recommended}</div>` : ''}
-  </article>`;
+  </button>`;
 
   // 4 — what that projection costs, and what it buys per million.
-  const budget = `<article class="fpl-kpi">
-    <div class="k-head"><span class="k-label">Budget used</span></div>
+  const budget = `<button type="button" class="fpl-kpi" data-drill="xi">
+    <div class="k-head"><span class="k-label">Budget used</span>${go}</div>
     <div class="k-val small">${xi ? `£${xi.totalCost.toFixed(1)}` : '—'}<span class="k-unit">m</span></div>
     <div class="k-sub">of £100m${xi ? ` · £${(100 - xi.totalCost).toFixed(1)}m spare` : ''}</div>
     ${xi ? meter(xi.totalCost, `${round1(xi.totalProj / xi.totalCost)} xPts per £m`) : ''}
-  </article>`;
+  </button>`;
 
   // 5 — how much of that XI might not take the pitch at all.
-  const risk = `<article class="fpl-kpi${flagged.length ? ' warn' : ''}">
-    <div class="k-head"><span class="k-label">Squad at risk</span></div>
+  const risk = `<button type="button" class="fpl-kpi${flagged.length ? ' warn' : ''}" data-drill="risk">
+    <div class="k-head"><span class="k-label">Squad at risk</span>${go}</div>
     <div class="k-val small ${flagged.length ? 'warn' : 'good'}">${xi ? flagged.length : '—'}</div>
     <div class="k-sub">flagged player${flagged.length === 1 ? '' : 's'} in the best XI</div>
     ${flagged.length ? `<div class="k-chips">${flagged.slice(0, 3).map((p) => `<span class="fpl-status fpl-status-${p.status}" title="${esc(p.news || STATUS_LABEL[p.status] || '')}">${p.status === 'a' ? `${p.confidence}%` : (STATUS_LABEL[p.status] ?? p.status)} ${esc(p.name)}</span>`).join('')}</div>` : ''}
-  </article>`;
+  </button>`;
 
   return `<section class="fpl-kpis">${accuracy}${left}${proj}${budget}${risk}</section>`;
 }
@@ -293,7 +297,7 @@ function gapByLine(review) {
   const max = Math.max(...lines.map((l) => Math.max(l.got, l.could)), 1);
   const worst = lines[0];
 
-  const body = `<div class="ch-bars">${lines.map((l) => `<div class="ch-bar-row">
+  const body = `<div class="ch-bars">${lines.map((l) => `<button type="button" class="ch-bar-row" data-drill="line:${l.pos}">
       <div class="ch-bar-head">
         <span class="ch-pos ch-ink-${l.pos}">${l.pos === 'GKP' ? 'GK' : l.pos}</span>
         <span class="ch-bar-read">${l.got} → ${l.could}</span>
@@ -301,7 +305,7 @@ function gapByLine(review) {
       </div>
       <div class="ch-track"><i class="got" style="width:${(l.got / max) * 100}%"></i></div>
       <div class="ch-track"><i class="could" style="width:${(l.could / max) * 100}%"></i></div>
-    </div>`).join('')}</div>
+    </button>`).join('')}</div>
     <div class="ch-legend"><span class="lg recommended">recommended</span><span class="lg hindsight">hindsight best</span></div>
     <p class="ch-takeaway">The biggest hole is <strong>${worst.pos === 'GKP' ? 'in goal' : `at ${esc(worst.pos.toLowerCase())}`}</strong>
       — ${round1(worst.could - worst.got)} of the ${round1(Math.abs(review.delta))}-point gap.</p>`;
@@ -340,7 +344,7 @@ function valueScatter(topPicks) {
   const body = `<svg class="ch-svg" viewBox="0 0 ${W} ${H}" role="img"
       aria-label="Every ranked player's price against their projected points">
     <rect x="30" y="18" width="${round1(x((xLo + xHi) / 2) - 30)}" height="${round1(y((yLo + yHi) / 2) - 18)}" class="ch-zone"/>
-    ${all.map((p) => `<circle cx="${round1(x(p.price))}" cy="${round1(y(p.projTotal))}" r="${round1(2.5 + Math.min(p.ownership, 60) / 14)}" class="ch-pt ch-fill-${p.pos}"><title>${esc(p.name)} (${esc(p.team)}) · £${p.price.toFixed(1)}m · ${p.projTotal} xPts · ${p.ownership.toFixed(1)}% owned</title></circle>`).join('')}
+    ${all.map((p) => `<circle cx="${round1(x(p.price))}" cy="${round1(y(p.projTotal))}" r="${round1(2.5 + Math.min(p.ownership, 60) / 14)}" class="ch-pt ch-fill-${p.pos}" data-drill="player:${p.id}"><title>${esc(p.name)} (${esc(p.team)}) · £${p.price.toFixed(1)}m · ${p.projTotal} xPts · ${p.ownership.toFixed(1)}% owned</title></circle>`).join('')}
     ${named.map((p) => {
       // A name near the right edge is written back towards the middle, or it
       // would be cut off by the viewBox.
@@ -611,9 +615,246 @@ function xiCard(gw) {
   </div>`;
 }
 
+/* ═══════════════════════════════════════════════ drill-downs, in a bottom sheet */
+/**
+ * Every card on this page opens over the top of it, never away from it.
+ *
+ * A drill-down is a sheet on the same screen: the dashboard stays behind it,
+ * so Back always means "close this" and never "lose my place". A native
+ * <dialog> already does the hard parts — focus trapping, Esc, a backdrop, and
+ * inertness underneath — so the only thing added here is the phone's back
+ * button, which a dialog does not cover on its own.
+ *
+ * A sheet is always three layers, in this order: the headline number restated,
+ * the breakdown that explains it, then at most one action. A drill-down that
+ * raises new questions has failed.
+ */
+
+/** The dashboard last rendered, so a sheet can be built without a round trip. */
+let current = null;
+/** id -> player, from every list the payload carries. */
+let playerIndex = new Map();
+
+function sheetEl() {
+  let el = $('#fplSheet');
+  if (el) return el;
+  el = document.createElement('dialog');
+  el.id = 'fplSheet';
+  el.className = 'sheet';
+  document.body.appendChild(el);
+  el.addEventListener('click', (e) => {
+    // The backdrop is the dialog itself; anything inside sits in .sheet-body.
+    if (e.target === el || e.target.closest('[data-close]')) el.close();
+  });
+  // A modal dialog is supposed to close itself on Escape. Some embeddings
+  // never fire it, and a sheet you cannot dismiss from the keyboard is a trap,
+  // so close it here too — close() is idempotent when the platform does fire.
+  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); el.close(); } });
+  el.addEventListener('close', () => { if (history.state?.fplSheet) history.back(); });
+  window.addEventListener('popstate', () => { if (el.open) el.close(); });
+  wireDrills(el);
+  return el;
+}
+
+function openSheet(title, sub, body) {
+  const el = sheetEl();
+  el.innerHTML = `<div class="sheet-grab"></div>
+    <header class="sheet-head">
+      <div><h3>${esc(title)}</h3>${sub ? `<p>${esc(sub)}</p>` : ''}</div>
+      <button type="button" class="sheet-x" data-close aria-label="Close">✕</button>
+    </header>
+    <div class="sheet-body">${body}</div>`;
+  // One history entry for the sheet, however deep the drilling goes: a row
+  // inside a sheet swaps what the sheet holds rather than stacking another
+  // screen, so one press of Back always lands back on the dashboard.
+  const wasOpen = el.open;
+  if (!wasOpen) el.showModal();
+  el.querySelector('.sheet-body').scrollTop = 0;
+  if (!wasOpen) history.pushState({ fplSheet: true }, '');
+}
+
+/** The headline number restated, three ways — the first layer of every sheet. */
+const tiles = (cells) => `<div class="sheet-tiles">${cells.map(([label, value, cls]) => `<div class="sheet-tile">
+  <span class="t-label">${esc(label)}</span><span class="t-val ${cls ?? ''}">${esc(String(value))}</span>
+</div>`).join('')}</div>`;
+
+/** One player as a tappable row: how they did, against the best on the row. */
+const playerRow = (p, value, max, good) => `<button type="button" class="sheet-row" data-drill="player:${p.id}">
+  <span class="r-pos ch-ink-${p.pos}">${p.pos === 'GKP' ? 'GK' : p.pos}</span>
+  <span class="r-name">${esc(p.name)} <i>${esc(p.team)}</i></span>
+  <span class="r-track"><i class="${good ? 'good' : 'bad'}" style="width:${Math.max(3, (value / (max || 1)) * 100)}%"></i></span>
+  <span class="r-val ${good ? 'good' : 'bad'}">${round1(value)}</span>
+  <span class="r-go">›</span>
+</button>`;
+
+/** Why the week ended where it did: what was returned, and by whom. */
+function postMortemSheet() {
+  const r = current?.review;
+  if (!r?.recommended) return openSheet('Nothing marked yet', '',
+    '<p class="fpl-empty">The board scores itself from the first gameweek it sees through.</p>');
+  const picks = [...r.recommended.players].sort((a, b) => (a.gwProj ?? 0) - (b.gwProj ?? 0));
+  const max = Math.max(...picks.map((p) => p.gwProj ?? 0), 1);
+  const blanks = picks.filter((p) => (p.minutes ?? 0) === 0).length;
+
+  openSheet(`${r.name} post-mortem`, `Why accuracy came in at ${accuracyOf({ recommended: r.recommended.points, best: r.best.points })}%`,
+    `${tiles([
+      ['Returned', r.recommended.points],
+      ['Projected', r.recommended.projected, 'blue'],
+      ['Ceiling', r.best.points, 'good'],
+    ])}
+    <section class="sheet-block">
+      <h4>Every pick, worst first</h4>
+      ${picks.map((p) => playerRow(p, p.gwProj ?? 0, max, (p.gwProj ?? 0) >= max / 2)).join('')}
+    </section>
+    <p class="ch-takeaway">${blanks
+      ? `${blanks} of the eleven never came on. Availability, not the projection, is where this week went.`
+      : 'Every pick played. The gap is the projection reading the week wrong, not players missing it.'}</p>`);
+}
+
+/** One line of the team, picked against what was available. */
+function lineSheet(pos) {
+  const r = current?.review;
+  if (!r?.recommended) return;
+  const of = (xi) => (xi.players ?? []).filter((p) => p.pos === pos)
+    .sort((a, b) => (b.gwProj ?? 0) - (a.gwProj ?? 0));
+  const got = of(r.recommended);
+  const could = of(r.best);
+  const sum = (xs) => round1(xs.reduce((n, p) => n + (p.gwProj ?? 0), 0));
+  const max = Math.max(...[...got, ...could].map((p) => p.gwProj ?? 0), 1);
+  const gap = round1(sum(could) - sum(got));
+  const share = r.delta ? Math.round((gap / Math.abs(r.delta)) * 100) : 0;
+
+  openSheet(`${POS_LABEL[pos]}: ${gap ? `−${gap} points` : 'level'}`,
+    gap ? `${share}% of the whole ${r.name} gap` : 'Nothing was left here',
+    `<nav class="sheet-tabs">${['GKP', 'DEF', 'MID', 'FWD'].map((p) => `<button type="button"
+        class="${p === pos ? 'on' : ''}" data-drill="line:${p}">${p === 'GKP' ? 'GK' : p}</button>`).join('')}</nav>
+     <section class="sheet-block">
+       <h4>Picked — ${sum(got)} pts</h4>
+       ${got.map((p) => playerRow(p, p.gwProj ?? 0, max, true)).join('') || '<p class="fpl-empty">Nobody.</p>'}
+     </section>
+     <section class="sheet-block">
+       <h4>What was there — ${sum(could)} pts</h4>
+       ${could.map((p) => playerRow(p, p.gwProj ?? 0, max, false)).join('')}
+     </section>`);
+}
+
+/** One player, from whichever chart or list was tapped. */
+function playerSheet(id) {
+  const p = playerIndex.get(Number(id));
+  if (!p) return;
+  const team = (current?.teamForm ?? []).find((t) => t.short === p.team);
+  const perM = p.price ? round1((p.projTotal ?? p.gwProj ?? 0) / p.price) : null;
+  const gws = p.byGw ?? [];
+  const max = Math.max(...gws.map((g) => g.proj), 1);
+  const z = gws[0]?.z;
+
+  openSheet(p.name, `${POS_LABEL[p.pos] ?? p.pos} · ${p.team}${p.price ? ` · £${p.price.toFixed(1)}m` : ''}`,
+    `${tiles([
+      [gws[0] ? `GW${gws[0].gw} xPts` : 'Points', gws[0]?.proj ?? p.gwProj ?? 0, 'good'],
+      ['Pts per £m', perM ?? '—'],
+      ['Owned', p.ownership == null ? '—' : `${p.ownership.toFixed(1)}%`],
+    ])}
+    ${gws.length ? `<section class="sheet-block">
+      <h4>Projected, by gameweek</h4>
+      ${gws.map((g) => `<div class="sheet-gw">
+        <span class="g-gw">GW${g.gw}</span>
+        <span class="r-track"><i class="good" style="width:${Math.max(3, (g.proj / max) * 100)}%"></i></span>
+        <span class="g-fx">${esc(g.opponents.join(', ') || 'no fixture')}</span>
+        <span class="r-val good">${g.proj}</span>
+      </div>`).join('')}
+    </section>` : ''}
+    ${team?.next5?.length ? `<section class="sheet-block">
+      <h4>Next five fixtures</h4>
+      <div class="sheet-fx">${team.next5.map((f) => `<span class="fpl-fx fpl-fx-${f.difficulty ?? 3}">
+        ${esc(f.opponent)}<i>${f.home ? '(H)' : '(A)'}</i></span>`).join('')}</div>
+    </section>` : ''}
+    <section class="sheet-block">
+      <h4>Why the board reads him this way</h4>
+      <p class="sheet-why">${esc([
+        p.confidence != null ? `${p.confidence}% likely to feature` : '',
+        p.news ? p.news : (p.status && p.status !== 'a' ? STATUS_LABEL[p.status] : ''),
+        z ? `${z > 0 ? '+' : ''}${z}σ against the rest of the ${POS_LABEL[p.pos]?.toLowerCase() ?? 'field'} this week` : '',
+        perM ? `${perM} projected points per £m` : '',
+      ].filter(Boolean).join(' · '))}</p>
+    </section>`);
+}
+
+/** The XI the board is recommending next, and what it costs. */
+function xiSheet() {
+  const gw = current?.gameweeks?.[0];
+  const xi = gw?.bestXI;
+  if (!xi) return;
+  const max = Math.max(...xi.players.map((p) => p.gwProj), 1);
+  openSheet(`GW${gw.gw} best XI`, `${xi.shape.def}-${xi.shape.mid}-${xi.shape.fwd} · ${xi.totalProj} xPts · £${xi.totalCost.toFixed(1)}m`,
+    `${tiles([
+      ['Projection', xi.totalProj, 'good'],
+      ['Cost', `£${xi.totalCost.toFixed(1)}m`],
+      ['Per £m', round1(xi.totalProj / xi.totalCost)],
+    ])}
+    <section class="sheet-block">
+      <h4>The eleven, best first</h4>
+      ${[...xi.players].sort((a, b) => b.gwProj - a.gwProj)
+        .map((p) => playerRow({ ...p, name: `${p.name} £${p.price.toFixed(1)}m` }, p.gwProj, max, true)).join('')}
+    </section>`);
+}
+
+/** Who in that XI might not take the pitch. */
+function riskSheet() {
+  const xi = current?.gameweeks?.[0]?.bestXI;
+  if (!xi) return;
+  const flagged = xi.players.filter((p) => p.status !== 'a' || p.confidence < 100);
+  openSheet('Squad at risk', `${flagged.length} of the eleven carry a flag`,
+    flagged.length
+      ? `<section class="sheet-block">${flagged.map((p) => `<button type="button" class="sheet-row" data-drill="player:${p.id}">
+          <span class="r-pos ch-ink-${p.pos}">${p.pos === 'GKP' ? 'GK' : p.pos}</span>
+          <span class="r-name">${esc(p.name)} <i>${esc(p.team)}</i></span>
+          <span class="fpl-conf fpl-conf-${confClass(p.confidence)}">${p.confidence}%</span>
+          <span class="r-go">›</span>
+        </button><p class="sheet-news">${esc(p.news || STATUS_LABEL[p.status] || 'Flagged by FPL')}</p>`).join('')}</section>`
+      : '<p class="fpl-empty">Every one of the eleven is fully fit.</p>');
+}
+
+/** One listener per surface; the element tapped says which sheet it opens. */
+function onDrill(e) {
+  const hit = e.target.closest('[data-drill]');
+  if (!hit) return;
+  const [kind, arg] = hit.dataset.drill.split(':');
+  if (kind === 'post') postMortemSheet();
+  else if (kind === 'line') lineSheet(arg);
+  else if (kind === 'player') playerSheet(arg);
+  else if (kind === 'xi') xiSheet();
+  else if (kind === 'risk') riskSheet();
+}
+
+/** Both the page and the sheet itself: a sheet's own rows drill further. */
+function wireDrills(el) {
+  if (el.dataset.drills) return;
+  el.dataset.drills = '1';
+  el.addEventListener('click', onDrill);
+}
+
+/** Every player the payload mentions, by id, so any tap can find its subject. */
+function indexPlayers(data) {
+  const index = new Map();
+  const add = (p) => { if (p?.id != null && !index.has(p.id)) index.set(p.id, p); };
+  for (const list of Object.values(data.topPicks ?? {})) list.forEach(add);
+  for (const list of [data.bestValue, data.differentials, data.injuryWatch]) (list ?? []).forEach(add);
+  for (const gw of data.gameweeks ?? []) {
+    (gw.bestXI?.players ?? []).forEach(add);
+    add(gw.mvp);
+  }
+  // Last, so a fuller record from the lists above wins over a review stub.
+  for (const xi of [data.review?.best, data.review?.recommended]) (xi?.players ?? []).forEach(add);
+  return index;
+}
+
 export function renderFplDashboard(data) {
   const box = $('#fplView');
   if (!box) return;
+
+  current = data;
+  playerIndex = data?.ready ? indexPlayers(data) : new Map();
+  wireDrills(box);
 
   if (!data?.ready) {
     box.innerHTML = `<div class="fpl-wrap"><p class="fpl-empty">

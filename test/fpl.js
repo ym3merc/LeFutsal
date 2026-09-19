@@ -61,6 +61,15 @@ ok('the injured, meaningfully-owned player is flagged for the fitness watch',
   d.injuryWatch.some((p) => p.id === 20));
 ok('a fully fit player is not flagged', !d.injuryWatch.some((p) => p.id === 10));
 
+// A fixture run is read five deep, beyond the two gameweeks the projections
+// are built from — GW4 is outside that window and must still show up here.
+const str = d.teamForm.find((t) => t.short === 'STR');
+ok('a team carries its next fixtures beyond the projection window',
+  str.next5.map((f) => f.gw).join(',') === '2,3,4', str.next5.map((f) => f.gw).join(','));
+ok('the run is capped at five', d.teamForm.every((t) => t.next5.length <= 5));
+ok('each fixture in the run names an opponent and a side',
+  str.next5.every((f) => f.opponent && typeof f.home === 'boolean'));
+
 ok('each gameweek carries a gameweek MVP', d.gameweeks.every((g) => g.mvp));
 ok('too few players for a full XI is a graceful null, not a crash', d.gameweeks[0].bestXI === null);
 

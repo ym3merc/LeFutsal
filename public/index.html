@@ -130,26 +130,19 @@
       <div class="pitches" id="pitches"></div>
     </section>
 
-    <!-- ── balance -->
+    <!-- ── what is stopping this going out -->
+    <!-- The rail reads top to bottom as the job: what is blocking, how the
+         sides balance, what just changed, and then the button that sends it.
+         The league feeds are good content on the wrong page, so they sit
+         behind a disclosure rather than below the decisions. -->
     <aside class="panel balance">
       <div class="panel-head">
-        <h2>Balance</h2>
+        <h2>Not ready to send</h2>
         <span class="chip" id="warnCount">0</span>
       </div>
       <div id="warnings" class="warnings"></div>
       <div id="roleTable" class="role-table"></div>
       <div id="outOfRole" class="out-of-role" hidden></div>
-
-      <section class="feed" id="feedScores" aria-live="polite" hidden></section>
-      <section class="feed" id="feedTransfers" hidden></section>
-
-      <section class="musing" aria-labelledby="musingHead">
-        <div class="musing-head">
-          <h3 id="musingHead">⚽ Musing</h3>
-        </div>
-        <p class="musing-text" id="musingText"></p>
-        <button class="musing-next" id="musingNext" type="button">Another one →</button>
-      </section>
 
       <section class="history" aria-labelledby="historyHead">
         <div class="history-head"><h3 id="historyHead">Recent changes</h3></div>
@@ -157,6 +150,21 @@
       </section>
 
       <div class="activity" id="activity"></div>
+      <button class="btn btn-primary btn-block" id="btnSendSheet" type="button">Send the team sheet</button>
+
+      <details class="feed-drawer">
+        <summary>Around the league</summary>
+        <section class="feed" id="feedScores" aria-live="polite" hidden></section>
+        <section class="feed" id="feedTransfers" hidden></section>
+
+        <section class="musing" aria-labelledby="musingHead">
+          <div class="musing-head">
+            <h3 id="musingHead">⚽ Musing</h3>
+          </div>
+          <p class="musing-text" id="musingText"></p>
+          <button class="musing-next" id="musingNext" type="button">Another one →</button>
+        </section>
+      </details>
     </aside>
   </main>
 

@@ -284,6 +284,8 @@ function buildStaticUI() {
   });
 
   $('#btnShare').addEventListener('click', openShare);
+  // The same action at the end of the rail, where the checks that gate it are.
+  $('#btnSendSheet').addEventListener('click', openShare);
   $('#btnCloseShare').addEventListener('click', () => $('#shareDialog').close());
   $('#btnCopy').addEventListener('click', async () => {
     try {
@@ -450,7 +452,11 @@ function analyse() {
 
   const A = out.teams.A;
   const B = out.teams.B;
-  const W = (sev, ic, text) => out.warnings.push({ sev, ic, text });
+  // A blocker that names its own fix: `act` is either 'auto' (the same
+  // auto-fill the toolbar runs) or a player id to point at on the pitch.
+  // Only set where the action genuinely clears the warning — a button that
+  // does not fix what it sits beside is worse than no button at all.
+  const W = (sev, ic, text, act = null, fixLabel = '') => out.warnings.push({ sev, ic, text, act, fixLabel });
   const posName = (pos, n = 1) => `${labelOf(pos)}${n > 1 ? 's' : ''}`;
 
   // 1 — the point of the whole app: the same position stacked on one side.
@@ -488,7 +494,8 @@ function analyse() {
 
       W('high', '⚠️',
         `<strong>${esc(t.team.name)}</strong> has ${c.players.length} ${esc(role)}s${detail} ` +
-        `competing for one spot — ${names}. ${advice}`);
+        `competing for one spot — ${names}. ${advice}`,
+        c.players[0].id, 'Show me');
     }
   }
 
@@ -527,7 +534,8 @@ function analyse() {
       .join(', ');
     W('med', '🔀',
       `<strong>${esc(t.team.name)}</strong> ${far.length === 1 ? 'has 1 player' : `has ${far.length} players`} ` +
-      `out of position — ${who}. <em>Fine if it is deliberate; the pitch shows what they normally play in brackets.</em>`);
+      `out of position — ${who}. <em>Fine if it is deliberate; the pitch shows what they normally play in brackets.</em>`,
+      far[0].id, 'Show me');
   }
 
   // 3 — a position in the formation nobody is covering
@@ -546,7 +554,8 @@ function analyse() {
       const other = t === A ? B : A;
       const spare = other.playing.filter((p) => p.position === 'GK').length > 1;
       W('high', '🧤', `<strong>${esc(t.team.name)}</strong> has no goalkeeper.` +
-        (spare ? ` <em>${esc(other.team.name)} has two — move one across.</em>` : ''));
+        (spare ? ` <em>${esc(other.team.name)} has two — move one across.</em>` : ''),
+        out.unassigned.some((p) => p.position === 'GK') ? 'auto' : null, 'Auto-fill');
     }
   }
 
@@ -565,7 +574,8 @@ function analyse() {
     if (t.bench.length) W('low', '🪑', `${t.bench.length} on <strong>${esc(t.team.name)}</strong>'s bench.`);
   }
   if (out.unassigned.length) {
-    W('low', '🪑', `${out.unassigned.length} player${out.unassigned.length > 1 ? 's still need' : ' still needs'} a team.`);
+    W('low', '🪑', `${out.unassigned.length} player${out.unassigned.length > 1 ? 's still need' : ' still needs'} a team.`,
+      'auto', 'Auto-fill');
   }
 
   if (!out.warnings.length) {
@@ -613,7 +623,9 @@ function render() {
   // With nobody waiting the list has nothing to say and the count above it
   // already does; on a phone it was 230px of empty panel above the pitch.
   $('.squad').classList.toggle('is-empty', a.unassigned.length === 0);
-  const warnCount = a.warnings.filter((w) => w.sev === 'high' || w.sev === 'med').length;
+  // The heading says "not ready to send", so the chip counts everything that
+  // is not an all-clear — a 0 beside two open blockers reads as a bug.
+  const warnCount = a.warnings.filter((w) => w.sev !== 'ok').length;
   const chip = $('#warnCount');
   chip.textContent = warnCount;
   chip.classList.toggle('alert', warnCount > 0);
@@ -640,8 +652,14 @@ function renderHistory() {
     return;
   }
   const when = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  list.innerHTML = entries.slice(0, 40).map((h) =>
-    `<li><span class="who">${esc(h.by)}</span> ${esc(h.text)}<span class="when">${when(h.at)}</span></li>`).join('');
+  const row = (h) => `<li><span class="who">${esc(h.by)}</span> ${esc(h.text)}<span class="when">${when(h.at)}</span></li>`;
+  // The last few changes are what anyone is actually checking; the rest is an
+  // audit trail, and an audit trail belongs behind a disclosure.
+  const recent = entries.slice(0, 4);
+  const rest = entries.slice(4, 40);
+  list.innerHTML = recent.map(row).join('')
+    + (rest.length ? `<li class="history-more"><details><summary>Full history (${rest.length} more)</summary>
+        <ol class="history-list">${rest.map(row).join('')}</ol></details></li>` : '');
 }
 
 function setVal(node, v) {
@@ -1204,13 +1222,29 @@ function spotNode(t, spot, numbers) {
   return node;
 }
 
+/**
+ * The blockers, each with the button that clears it where there is one.
+ *
+ * The advice was already in the text — "move one across", "auto-fill" — but as
+ * prose, which leaves the reader to find the control that does it. A warning
+ * that can name its own fix should carry it.
+ */
 function renderBalance(a) {
   const box = $('#warnings');
   box.innerHTML = '';
   const order = { high: 0, med: 1, low: 2, ok: 3 };
   for (const w of [...a.warnings].sort((x, y) => order[x.sev] - order[y.sev])) {
     const cls = w.sev === 'high' ? 'sev-high' : w.sev === 'ok' ? 'sev-ok' : '';
-    box.appendChild(el('div', `warn-item ${cls}`, `<span class="ic">${w.ic}</span><span>${w.text}</span>`));
+    const item = el('div', `warn-item ${cls}`,
+      `<span class="ic">${w.ic}</span><span>${w.text}</span>` +
+      (w.act ? `<button type="button" class="warn-fix">${esc(w.fixLabel)}</button>` : ''));
+    if (w.act) {
+      item.querySelector('.warn-fix').addEventListener('click', () => {
+        if (w.act === 'auto') $('#btnAuto').click();
+        else pointAt(w.act);
+      });
+    }
+    box.appendChild(item);
   }
 
   const table = $('#roleTable');
@@ -1242,6 +1276,27 @@ function renderBalance(a) {
  * are fair wants the whole list at once — and wants to see that four of the
  * eight changes are on one team, which a marker never tells you.
  */
+/**
+ * Put a player in front of whoever asked about them.
+ *
+ * The flash is the whole affordance: picking them up instead would change what
+ * the next tap does, and somebody asking where a player is has not asked to
+ * move them. The scroll is for a phone, where the pitch is rarely next to the
+ * warning that mentions it.
+ */
+function pointAt(playerId) {
+  // A player in a clash is drawn as a stacked shirt rather than a slot, and a
+  // clash is exactly what this button is usually pointing at — so match any
+  // node that claims the player, preferring the one on the pitch.
+  const node = $(`.pitches [data-player="${playerId}"]`) || $(`[data-player="${playerId}"]`);
+  if (!node) return;
+  node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  node.classList.remove('pointed');
+  void node.offsetWidth;                       // restart the flash if it is still running
+  node.classList.add('pointed');
+  setTimeout(() => node.classList.remove('pointed'), 1600);
+}
+
 function renderOutOfRole(a) {
   const box = $('#outOfRole');
   if (!box) return;

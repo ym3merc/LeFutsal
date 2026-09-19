@@ -451,6 +451,39 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .warn-item.sev-ok { background: rgba(55, 214, 122, .10); border-color: rgba(55, 214, 122, .28); }
 .warn-item .ic { flex: none; }
 .warn-item strong { font-weight: 700; }
+/* the button that clears the warning it sits in */
+.warn-fix {
+  flex: none; align-self: flex-start; margin-left: auto; min-height: 30px; padding: 0 11px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2);
+  color: var(--text); font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.warn-fix:hover, .warn-fix:focus-visible { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+/* where a "show me" lands, for the two seconds it takes to find it */
+@keyframes pointed-flash {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(55, 214, 122, 0); }
+  30% { box-shadow: 0 0 0 5px rgba(55, 214, 122, .55); }
+}
+.pointed { animation: pointed-flash 1.6s ease-in-out; border-radius: 10px; }
+@media (prefers-reduced-motion: reduce) { .pointed { animation: none; outline: 2px solid var(--accent); } }
+
+/* league news is good content on the wrong page: open it, do not scroll past it */
+.feed-drawer { margin: 10px 12px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); }
+.feed-drawer > summary {
+  padding: 10px 12px; cursor: pointer; font-size: 11px; font-weight: 800;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim);
+}
+.feed-drawer > summary:hover { color: var(--text); }
+.feed-drawer[open] > summary { border-bottom: 1px solid var(--line); }
+.feed-drawer .musing { margin-top: 0; }
+#btnSendSheet { margin: 4px 12px 12px; width: calc(100% - 24px); }
+
+/* the full change list is an audit trail, not the thing being read */
+.history-more { list-style: none; padding: 0; }
+.history-more summary {
+  padding: 6px 0; cursor: pointer; font-size: 11.5px; font-weight: 700; color: var(--text-dim);
+}
+.history-more summary:hover { color: var(--text); }
+.history-more .history-list { padding-left: 0; }
 
 /* ── football from the outside world */
 .feed { padding: 2px 12px 12px; }
@@ -903,6 +936,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .legend-count { margin-left: auto; gap: 7px; }
 .legend-kit { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; }
 .legend-kit i { width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid; }
+
 .legend-key { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-faint); }
 .legend-key b {
   font-size: 10px; font-weight: 800; letter-spacing: .5px; color: var(--text);

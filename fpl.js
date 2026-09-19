@@ -265,6 +265,7 @@ export function mergeHistory(history, review) {
     gw: review.gw,
     name: review.name,
     recommended: review.recommended.points,
+    projected: review.recommended.projected,
     best: review.best.points,
     delta: review.delta,
     final: review.dataChecked === true,

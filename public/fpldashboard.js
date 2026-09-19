@@ -107,6 +107,267 @@ function miniTable(title, players, valueKey, valueLabel) {
   </div>`;
 }
 
+/* ══════════════════════════════════ above the fold: five numbers, three charts */
+/**
+ * The header exists to be read in five seconds, standing up.
+ *
+ * Five KPIs, each carrying its own reference point — a delta, a target or a
+ * sparkline, because a number with nothing to compare it against is trivia —
+ * then three charts answering one question each: am I getting better, where
+ * did I lose the points, and who is worth buying. Everything below (the
+ * pitches, the rankings, the injury list) is reference material and stays
+ * below the fold.
+ *
+ * Drawn by hand in SVG. Three charts rendered once a poll do not need a
+ * charting library, and a dependency here would be the largest thing the page
+ * downloads.
+ */
+
+/** What share of the available points the advice actually collected. */
+const accuracyOf = (row) => (row?.best ? Math.round((row.recommended / row.best) * 100) : null);
+
+/** A polyline through [x, y] pairs. */
+const linePath = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${round1(x)} ${round1(y)}`).join(' ');
+
+/** n evenly spaced positions between x0 and x1 — a single point sits centred. */
+const spread = (n, x0, x1) => (n < 2
+  ? [(x0 + x1) / 2]
+  : Array.from({ length: n }, (_, i) => x0 + ((x1 - x0) / (n - 1)) * i));
+
+/**
+ * A movement chip: arrow, number, unit.
+ *
+ * The arrow and the number carry the meaning on their own, so the red/green is
+ * reinforcement rather than the only thing saying which way this went.
+ */
+function deltaChip(n, unit, goodWhenUp = true) {
+  if (n == null || !Number.isFinite(n) || Math.round(n) === 0) return '';
+  const up = n > 0;
+  return `<span class="k-delta ${up === goodWhenUp ? 'up' : 'down'}">${up ? '▲' : '▼'} ${Math.abs(round1(n))} ${esc(unit)}</span>`;
+}
+
+/** Accuracy over every marked gameweek, as a filled sparkline with its own axis. */
+function sparkline(history) {
+  if (history.length < 2) return '';
+  const pts = history.map(accuracyOf);
+  const lo = Math.min(...pts, 0);
+  const hi = Math.max(...pts, 1);
+  const xs = spread(pts.length, 10, 306);
+  const y = (v) => 52 - ((v - lo) / (hi - lo || 1)) * 40;
+  const coords = pts.map((v, i) => [xs[i], y(v)]);
+  const end = coords[coords.length - 1];
+  return `<svg class="k-spark" viewBox="0 0 316 62" preserveAspectRatio="none" aria-hidden="true">
+    <path d="${linePath(coords)} L${round1(end[0])} 62 L${round1(coords[0][0])} 62 Z" class="sp-fill"/>
+    <path d="${linePath(coords)}" class="sp-line"/>
+    ${coords.map(([x, yy], i) => `<circle cx="${round1(x)}" cy="${round1(yy)}" r="${i === coords.length - 1 ? 5 : 3}" class="sp-dot"/>`).join('')}
+  </svg>
+  <div class="k-axis">${history.map((r, i) => `<span${i === history.length - 1 ? ' class="now"' : ''}>GW${r.gw} ${accuracyOf(r)}%</span>`).join('')}</div>`;
+}
+
+/** A filled bar with its reading underneath — the reference point for a bare number. */
+const meter = (filled, note) => `<div class="k-meter"><i style="width:${Math.max(0, Math.min(100, round1(filled)))}%"></i></div>
+  <div class="k-note">${esc(note)}</div>`;
+
+/** Row 1: five numbers, accuracy first because it is the only one that judges the board itself. */
+function kpiStrip(data) {
+  const history = data.history ?? [];
+  const last = history[history.length - 1] ?? null;
+  const prev = history[history.length - 2] ?? null;
+  const next = data.gameweeks?.[0];
+  const after = data.gameweeks?.[1];
+  const xi = next?.bestXI;
+  const flagged = (xi?.players ?? []).filter((p) => p.status !== 'a' || p.confidence < 100);
+  const recent = history.slice(-4).map(accuracyOf).filter((n) => n != null);
+  const avg = recent.length ? Math.round(recent.reduce((a, b) => a + b, 0) / recent.length) : null;
+  const acc = accuracyOf(last);
+  const gap = last ? round1(last.best - last.recommended) : null;
+  const widest = history.length > 1
+    ? history.slice(0, -1).reduce((w, r) => (r.best - r.recommended > w.best - w.recommended ? r : w))
+    : null;
+  const barMax = Math.max(...history.slice(-8).map((r) => r.best - r.recommended), 1);
+
+  // 1 — accuracy: the share of what was actually there that the advice took.
+  const accuracy = `<article class="fpl-kpi fpl-kpi-lead">
+    <div class="k-head"><span class="k-label">Recommendation accuracy</span>${last ? `<span class="k-when">GW${last.gw}</span>` : ''}</div>
+    ${acc == null
+      ? `<div class="k-val">—</div>
+         <div class="k-sub">Nothing marked yet. The board writes a recommendation down before each deadline
+           and scores it afterwards, so this fills in from the first gameweek it sees through.</div>`
+      : `<div class="k-val">${acc}<span class="k-unit">%</span>${deltaChip(acc - accuracyOf(prev), 'pts')}</div>
+         <div class="k-sub">${last.recommended} of a possible ${last.best}${recent.length > 1 ? ` · ${recent.length}-week average ${avg}%` : ''}</div>
+         ${sparkline(history)}`}
+  </article>`;
+
+  // 2 — the same gap in points rather than as a share.
+  const left = `<article class="fpl-kpi">
+    <div class="k-head"><span class="k-label">Points left on table</span></div>
+    <div class="k-val small${gap == null ? '' : ' bad'}">${gap == null ? '—' : gap}</div>
+    <div class="k-sub">vs the hindsight XI${widest && gap != null
+      ? (gap >= widest.best - widest.recommended ? ' · the widest yet' : ` · narrower than GW${widest.gw}`) : ''}</div>
+    ${history.length > 1 ? `<div class="k-bars">${history.slice(-8).map((r) => `<span title="GW${r.gw}: ${round1(r.best - r.recommended)} behind"><i style="height:${Math.max(10, ((r.best - r.recommended) / barMax) * 100)}%"></i></span>`).join('')}</div>` : ''}
+  </article>`;
+
+  // 3 — what the coming week is projected to be worth. Compared against last
+  // week's projection, never against last week's actual points: a projection
+  // and a result are different units, and putting them on one bar would invent
+  // a reading that means nothing.
+  const proj = `<article class="fpl-kpi">
+    <div class="k-head"><span class="k-label">GW${next?.gw ?? ''} best XI projection</span></div>
+    <div class="k-val small good">${xi ? xi.totalProj : '—'}${xi && last?.projected ? deltaChip(xi.totalProj - last.projected, 'xPts') : ''}</div>
+    <div class="k-sub">xPts${after?.bestXI ? ` · GW${after.gw} sits at ${after.bestXI.totalProj}` : ''}</div>
+    ${xi && last?.projected ? `<div class="k-note k-foot">GW${last.gw} was projected at ${last.projected} and returned ${last.recommended}</div>` : ''}
+  </article>`;
+
+  // 4 — what that projection costs, and what it buys per million.
+  const budget = `<article class="fpl-kpi">
+    <div class="k-head"><span class="k-label">Budget used</span></div>
+    <div class="k-val small">${xi ? `£${xi.totalCost.toFixed(1)}` : '—'}<span class="k-unit">m</span></div>
+    <div class="k-sub">of £100m${xi ? ` · £${(100 - xi.totalCost).toFixed(1)}m spare` : ''}</div>
+    ${xi ? meter(xi.totalCost, `${round1(xi.totalProj / xi.totalCost)} xPts per £m`) : ''}
+  </article>`;
+
+  // 5 — how much of that XI might not take the pitch at all.
+  const risk = `<article class="fpl-kpi${flagged.length ? ' warn' : ''}">
+    <div class="k-head"><span class="k-label">Squad at risk</span></div>
+    <div class="k-val small ${flagged.length ? 'warn' : 'good'}">${xi ? flagged.length : '—'}</div>
+    <div class="k-sub">flagged player${flagged.length === 1 ? '' : 's'} in the best XI</div>
+    ${flagged.length ? `<div class="k-chips">${flagged.slice(0, 3).map((p) => `<span class="fpl-status fpl-status-${p.status}" title="${esc(p.news || STATUS_LABEL[p.status] || '')}">${p.status === 'a' ? `${p.confidence}%` : (STATUS_LABEL[p.status] ?? p.status)} ${esc(p.name)}</span>`).join('')}</div>` : ''}
+  </article>`;
+
+  return `<section class="fpl-kpis">${accuracy}${left}${proj}${budget}${risk}</section>`;
+}
+
+/* ─────────────────────────────────────────────── row 2: three charts, three questions */
+
+const chartCard = (title, sub, body) => `<article class="fpl-chart">
+  <h4>${esc(title)}</h4>
+  <p class="fpl-sub">${esc(sub)}</p>
+  ${body}
+</article>`;
+
+/** Am I getting better? Three series over the marked gameweeks. */
+function trendChart(history) {
+  const title = 'Projected vs actual, by gameweek';
+  const sub = 'Is the model getting closer to reality?';
+  if (history.length < 2) {
+    return chartCard(title, sub,
+      '<p class="fpl-empty">Two marked gameweeks are needed before a trend means anything.</p>');
+  }
+  const W = 320;
+  const H = 168;
+  const xs = spread(history.length, 34, W - 10);
+  const top = Math.ceil(Math.max(...history.map((r) => Math.max(r.best, r.projected ?? 0, r.recommended)), 1) / 50) * 50;
+  const y = (v) => 128 - (v / top) * 112;
+  const series = (key) => linePath(history.map((r, i) => [xs[i], y(r[key] ?? 0)]));
+
+  const body = `<svg class="ch-svg" viewBox="0 0 ${W} ${H}" role="img"
+      aria-label="Projected, actual and best-possible points for each marked gameweek">
+    ${[0, top / 2, top].map((t) => `<line x1="34" x2="${W - 10}" y1="${round1(y(t))}" y2="${round1(y(t))}" class="ch-grid"/><text x="28" y="${round1(y(t)) + 4}" class="ch-tick end">${t}</text>`).join('')}
+    <path d="${series('best')}" class="ch-line ceiling"/>
+    <path d="${series('projected')}" class="ch-line projected"/>
+    <path d="${series('recommended')}" class="ch-line actual"/>
+    ${history.map((r, i) => `<circle cx="${round1(xs[i])}" cy="${round1(y(r.best))}" r="3" class="ch-dot ceiling"/><circle cx="${round1(xs[i])}" cy="${round1(y(r.recommended))}" r="3.5" class="ch-dot actual"><title>GW${r.gw}: ${r.recommended} of ${r.best}</title></circle>`).join('')}
+    ${history.map((r, i) => `<text x="${round1(xs[i])}" y="${H - 6}" class="ch-xlab">GW${r.gw}</text>`).join('')}
+  </svg>
+  <div class="ch-legend">
+    <span class="lg projected">projected</span>
+    <span class="lg actual">actual</span>
+    <span class="lg ceiling">hindsight ceiling</span>
+  </div>`;
+  return chartCard(title, sub, body);
+}
+
+/**
+ * Where did the points go? The gap, split by line.
+ *
+ * Bars from a shared baseline rather than anything radial: the eye compares
+ * lengths far better than areas, and the comparison is the whole point.
+ */
+function gapByLine(review) {
+  if (!review?.recommended) return '';
+  const sumBy = (xi, pos) => round1((xi.players ?? [])
+    .filter((p) => p.pos === pos).reduce((n, p) => n + (p.gwProj ?? 0), 0));
+  const lines = ['DEF', 'MID', 'GKP', 'FWD']
+    .map((pos) => ({ pos, got: sumBy(review.recommended, pos), could: sumBy(review.best, pos) }))
+    .sort((a, b) => (a.got - a.could) - (b.got - b.could));
+  const max = Math.max(...lines.map((l) => Math.max(l.got, l.could)), 1);
+  const worst = lines[0];
+
+  const body = `<div class="ch-bars">${lines.map((l) => `<div class="ch-bar-row">
+      <div class="ch-bar-head">
+        <span class="ch-pos ch-ink-${l.pos}">${l.pos === 'GKP' ? 'GK' : l.pos}</span>
+        <span class="ch-bar-read">${l.got} → ${l.could}</span>
+        <span class="ch-bar-gap${l.could - l.got ? '' : ' level'}">${l.could - l.got ? `−${round1(l.could - l.got)}` : 'level'}</span>
+      </div>
+      <div class="ch-track"><i class="got" style="width:${(l.got / max) * 100}%"></i></div>
+      <div class="ch-track"><i class="could" style="width:${(l.could / max) * 100}%"></i></div>
+    </div>`).join('')}</div>
+    <div class="ch-legend"><span class="lg recommended">recommended</span><span class="lg hindsight">hindsight best</span></div>
+    <p class="ch-takeaway">The biggest hole is <strong>${worst.pos === 'GKP' ? 'in goal' : `at ${esc(worst.pos.toLowerCase())}`}</strong>
+      — ${round1(worst.could - worst.got)} of the ${round1(Math.abs(review.delta))}-point gap.</p>`;
+  return chartCard(`Where the ${round1(Math.abs(review.delta))} points went`,
+    'Recommended XI against the hindsight XI, by line', body);
+}
+
+/** Who is worth buying? Price against projection, bubble size for ownership. */
+function valueScatter(topPicks) {
+  const all = Object.values(topPicks ?? {}).flat().filter((p) => p.projTotal > 0);
+  if (all.length < 4) return '';
+  const W = 320;
+  const H = 182;
+  const xLo = Math.floor(Math.min(...all.map((p) => p.price)));
+  const xHi = Math.ceil(Math.max(...all.map((p) => p.price)));
+  // Both axes span only the range the ranked players actually occupy. A zero
+  // baseline would squash every dot into the top third and waste the plot —
+  // and on a scatter, unlike a bar, a zero baseline carries no meaning anyway.
+  const yLo = Math.floor(Math.min(...all.map((p) => p.projTotal)));
+  const yHi = Math.ceil(Math.max(...all.map((p) => p.projTotal), yLo + 1));
+  const x = (v) => 30 + ((v - xLo) / (xHi - xLo || 1)) * (W - 44);
+  const y = (v) => 140 - ((v - yLo) / (yHi - yLo)) * 122;
+  // Up and to the left is the buy: cheap, and projected to score anyway. Only
+  // the outliers are worth naming, and only where a name will not land on top
+  // of one already placed — an unreadable label is worse than no label.
+  const ranked = [...all].sort((a, b) => (b.projTotal / b.price) - (a.projTotal / a.price));
+  const pick = ranked[0];
+  const named = [];
+  for (const p of [pick, ...[...all].sort((a, b) => b.projTotal - a.projTotal), ...ranked]) {
+    if (named.length >= 4) break;
+    if (named.some((q) => q.id === p.id
+      || (Math.abs(x(q.price) - x(p.price)) < 46 && Math.abs(y(q.projTotal) - y(p.projTotal)) < 13))) continue;
+    named.push(p);
+  }
+
+  const body = `<svg class="ch-svg" viewBox="0 0 ${W} ${H}" role="img"
+      aria-label="Every ranked player's price against their projected points">
+    <rect x="30" y="18" width="${round1(x((xLo + xHi) / 2) - 30)}" height="${round1(y((yLo + yHi) / 2) - 18)}" class="ch-zone"/>
+    ${all.map((p) => `<circle cx="${round1(x(p.price))}" cy="${round1(y(p.projTotal))}" r="${round1(2.5 + Math.min(p.ownership, 60) / 14)}" class="ch-pt ch-fill-${p.pos}"><title>${esc(p.name)} (${esc(p.team)}) · £${p.price.toFixed(1)}m · ${p.projTotal} xPts · ${p.ownership.toFixed(1)}% owned</title></circle>`).join('')}
+    ${named.map((p) => {
+      // A name near the right edge is written back towards the middle, or it
+      // would be cut off by the viewBox.
+      const flip = x(p.price) > W - 62;
+      return `<text x="${round1(x(p.price)) + (flip ? -7 : 7)}" y="${round1(y(p.projTotal)) - 6}" class="ch-plab${flip ? ' end' : ''}">${esc(p.name)}</text>`;
+    }).join('')}
+    <text x="30" y="${H - 6}" class="ch-xlab start">£${xLo}m</text>
+    <text x="${W - 12}" y="${H - 6}" class="ch-xlab end">£${xHi}m</text>
+    <text x="6" y="26" class="ch-tick start">xPts</text>
+  </svg>
+  <div class="ch-legend">
+    ${['GKP', 'DEF', 'MID', 'FWD'].map((p) => `<span class="lg dot ch-ink-${p}">${p === 'GKP' ? 'GK' : p}</span>`).join('')}
+    <span class="lg bubble">bubble = ownership</span>
+    <span class="lg zone">value zone</span>
+  </div>
+  <p class="ch-takeaway"><strong>${esc(pick.name)}</strong> returns ${round1(pick.projTotal / pick.price)} xPts per £m
+    — the most on the board at £${pick.price.toFixed(1)}m.</p>`;
+  return chartCard('Price against projection', 'Anything up and to the left is a buy', body);
+}
+
+/** Rows 1 and 2 together: the part of the page meant to be read standing up. */
+function analyticsHeader(data) {
+  const charts = [trendChart(data.history ?? []), gapByLine(data.review), valueScatter(data.topPicks)]
+    .filter(Boolean).join('');
+  return `${kpiStrip(data)}${charts ? `<section class="fpl-charts">${charts}</section>` : ''}`;
+}
+
 /* ─────────────────────────────────────── how last week's advice actually did */
 
 /** "4-4-2" from a shape, matching how the projection cards label theirs. */
@@ -185,7 +446,7 @@ function reviewSection(review) {
     ${esc(review.name)} — the board writes one down before each deadline, so the comparison starts
     from the next gameweek it sees through.</p>`;
 
-  return `<section class="fpl-section">
+  return `<section class="fpl-section" id="fplReview">
     <h3>${esc(review.name)}: advice vs the best that was available</h3>
     <p class="fpl-sub">Scored on what the players actually got (${esc(status)}). Only the gameweek just
       played is kept — this is a scorecard for the week, not a season archive.</p>
@@ -372,11 +633,21 @@ export function renderFplDashboard(data) {
       <div class="fpl-deadline">${esc(deadlineLine(data.deadline))}</div>
     </div>
 
+    ${analyticsHeader(data)}
+
+    <nav class="fpl-below">
+      <span>Below the fold</span>
+      <a href="#fplReview">Last week's advice</a>
+      <a href="#fplXI">Best XI pitches</a>
+      <a href="#fplRanks">Player finder</a>
+      <a href="#fplInjuries">Injury watch</a>
+    </nav>
+
     ${reviewSection(data.review)}
 
     ${historySection(data.history)}
 
-    <section class="fpl-section fpl-xi-section">
+    <section class="fpl-section fpl-xi-section" id="fplXI">
       <h3>Statistical best XI</h3>
       <p class="fpl-sub">The highest-projected valid squad per gameweek — a real FPL formation, the £100m budget and the
         3-per-club rule all enforced by a constrained optimiser (a greedy heuristic, not an exhaustive search — it lands on
@@ -393,7 +664,7 @@ export function renderFplDashboard(data) {
       <div class="fpl-teams">${data.teamForm.map((t) => teamRow(t, data.maxOverall)).join('')}</div>
     </section>
 
-    <section class="fpl-section">
+    <section class="fpl-section" id="fplRanks">
       <h3>Full rankings by position</h3>
       <p class="fpl-sub">Projected points from recent form, fixture difficulty and chance of playing</p>
       <div class="fpl-pos-grid">
@@ -406,7 +677,7 @@ export function renderFplDashboard(data) {
       ${miniTable('Differentials (under 10% owned)', data.differentials, 'projTotal', 'Proj. pts')}
     </section>
 
-    <section class="fpl-section">
+    <section class="fpl-section" id="fplInjuries">
       <h3>Injury &amp; fitness watch</h3>
       ${data.injuryWatch.length ? `<div class="fpl-injuries">${data.injuryWatch.map((p) => `
         <div class="fpl-injury">

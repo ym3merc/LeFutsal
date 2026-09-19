@@ -998,6 +998,138 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .fpl-section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px 16px; }
 .fpl-section h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--text-dim); }
 .fpl-section .fpl-sub { margin: 3px 0 12px; }
+
+/* ── row 1: five numbers, each carrying its own reference point ─────────── */
+.fpl-kpis { display: grid; gap: 12px; grid-template-columns: minmax(0, 1.5fr) repeat(4, minmax(0, 1fr)); }
+.fpl-kpi {
+  display: flex; flex-direction: column; min-width: 0; padding: 14px 16px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+}
+.fpl-kpi-lead { background: linear-gradient(135deg, var(--panel-2), var(--panel)); border-color: rgba(255, 194, 71, .3); }
+.fpl-kpi.warn { border-color: rgba(255, 194, 71, .28); }
+.k-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 9px; }
+.k-label {
+  flex: 1; font-size: 10px; font-weight: 800; letter-spacing: .1em;
+  text-transform: uppercase; color: var(--text-dim);
+}
+.k-when { font-size: 10px; font-weight: 700; color: var(--text-faint); }
+.k-val {
+  display: flex; align-items: flex-end; gap: 9px;
+  font-size: 40px; font-weight: 800; line-height: 1; letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+}
+.k-val.small { font-size: 30px; }
+.k-val.good { color: var(--accent); }
+.k-val.bad { color: var(--danger); }
+.k-val.warn { color: var(--warn); }
+.k-unit { font-size: .52em; font-weight: 700; color: var(--text-dim); }
+/* the arrow and the number say which way this went; the colour only agrees */
+.k-delta {
+  margin-bottom: 5px; padding: 3px 7px; border-radius: 6px;
+  font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums;
+}
+.k-delta.up { background: rgba(55, 214, 122, .16); color: var(--accent); }
+.k-delta.down { background: rgba(255, 92, 114, .16); color: var(--danger); }
+.k-sub { margin-top: 7px; font-size: 11.5px; line-height: 1.4; color: var(--text-dim); }
+.k-note { margin-top: 5px; font-size: 11px; color: var(--text-faint); }
+.k-meter { margin-top: auto; height: 7px; border-radius: 4px; background: var(--bg-2); overflow: hidden; }
+.fpl-kpi .k-meter { margin-top: auto; }
+.k-meter i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+.k-spark { display: block; width: 100%; height: 52px; margin-top: 10px; }
+.sp-fill { fill: rgba(255, 194, 71, .14); }
+.sp-line { fill: none; stroke: var(--warn); stroke-width: 3; stroke-linejoin: round; }
+.sp-dot { fill: var(--warn); }
+.k-axis {
+  display: flex; justify-content: space-between; gap: 4px; margin-top: 3px;
+  font-size: 9.5px; font-weight: 700; color: var(--text-faint); font-variant-numeric: tabular-nums;
+}
+.k-axis .now { color: var(--warn); }
+.k-bars { display: flex; align-items: flex-end; gap: 4px; height: 44px; margin-top: auto; padding-top: 10px; }
+.k-bars span { flex: 1; display: flex; align-items: flex-end; height: 100%; }
+.k-bars i { width: 100%; min-height: 4px; border-radius: 3px; background: rgba(255, 92, 114, .45); }
+.k-bars span:last-child i { background: var(--danger); }
+.k-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: auto; padding-top: 10px; }
+
+/* ── row 2: one question per chart ──────────────────────────────────────── */
+.fpl-charts { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fpl-chart {
+  display: flex; flex-direction: column; min-width: 0; padding: 14px 16px 16px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+}
+.fpl-chart h4 { margin: 0; font-size: 13.5px; }
+.fpl-chart .fpl-sub { margin: 4px 0 10px; }
+.ch-svg { display: block; width: 100%; height: auto; }
+.ch-grid { stroke: var(--line); stroke-width: 1; }
+.ch-tick, .ch-xlab, .ch-plab { font-size: 9px; font-weight: 700; fill: var(--text-faint); }
+.ch-tick { text-anchor: end; }
+.ch-tick.start, .ch-xlab.start { text-anchor: start; }
+.ch-xlab { text-anchor: middle; }
+.ch-xlab.end { text-anchor: end; }
+.ch-plab { fill: var(--text); font-size: 8.5px; }
+.ch-plab.end { text-anchor: end; }
+.ch-line { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.ch-line.actual { stroke: var(--accent); }
+.ch-line.projected { stroke: #4ea1ff; stroke-dasharray: 4 3; }
+.ch-line.ceiling { stroke: var(--warn); opacity: .75; }
+.ch-dot.actual { fill: var(--accent); }
+.ch-dot.ceiling { fill: var(--warn); }
+.ch-zone { fill: rgba(55, 214, 122, .1); }
+.ch-pt { opacity: .8; }
+/* one colour per line, used as ink on a label and as fill on a bar or a dot */
+.ch-ink-DEF { color: #4ea1ff; } .ch-fill-DEF { background: #4ea1ff; fill: #4ea1ff; }
+.ch-ink-MID { color: #2dd4bf; } .ch-fill-MID { background: #2dd4bf; fill: #2dd4bf; }
+.ch-ink-GKP { color: var(--warn); } .ch-fill-GKP { background: var(--warn); fill: var(--warn); }
+.ch-ink-FWD { color: #f472b6; } .ch-fill-FWD { background: #f472b6; fill: #f472b6; }
+.ch-bars { display: flex; flex-direction: column; gap: 12px; }
+.ch-bar-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.ch-pos { width: 34px; font-size: 10.5px; font-weight: 800; font-family: ui-monospace, Menlo, monospace; }
+.ch-bar-read { flex: 1; font-size: 11.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.ch-bar-gap { font-size: 12px; font-weight: 800; color: var(--danger); font-variant-numeric: tabular-nums; }
+.ch-bar-gap.level { color: var(--text-faint); font-weight: 700; }
+.ch-track i.got { background: var(--accent); }
+.ch-track { height: 10px; margin-bottom: 3px; border-radius: 5px; background: var(--bg-2); overflow: hidden; }
+.ch-track i { display: block; height: 100%; border-radius: 5px; }
+.ch-track i.could { background: rgba(255, 255, 255, .26); }
+.ch-legend {
+  display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px;
+  font-size: 10.5px; font-weight: 600; color: var(--text-dim);
+}
+.lg { display: inline-flex; align-items: center; gap: 6px; }
+.lg::before { content: ""; width: 13px; height: 9px; border-radius: 3px; background: var(--text-faint); }
+.lg.actual::before, .lg.recommended::before { background: var(--accent); }
+.lg.projected::before { background: #4ea1ff; }
+.lg.ceiling::before { background: var(--warn); }
+.lg.hindsight::before { background: rgba(255, 255, 255, .26); }
+.lg.zone::before { background: rgba(55, 214, 122, .35); }
+.lg.bubble::before { width: 10px; height: 10px; border-radius: 50%; }
+.lg.dot::before { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.k-foot { margin-top: auto; padding-top: 10px; }
+.ch-takeaway {
+  margin: 12px 0 0; padding: 10px 12px; border-radius: 10px;
+  background: var(--bg-2); font-size: 12px; line-height: 1.45; color: var(--text);
+}
+
+/* the reference material starts here — say so, and offer a lift down to it */
+.fpl-below { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.fpl-below span {
+  font-size: 10px; font-weight: 800; letter-spacing: .1em;
+  text-transform: uppercase; color: var(--text-faint);
+}
+.fpl-below a {
+  padding: 7px 12px; border: 1px solid var(--line); border-radius: 999px;
+  font-size: 11.5px; font-weight: 600; color: var(--text-dim); text-decoration: none;
+}
+.fpl-below a:hover { color: var(--text); background: var(--panel-2); }
+
+@media (max-width: 1040px) {
+  .fpl-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fpl-kpi-lead { grid-column: 1 / -1; }
+  .fpl-charts { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .k-val { font-size: 34px; }
+  .k-val.small { font-size: 26px; }
+}
 .fpl-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 
 /* team form ladder — reuses the .bar meter already defined for role balance */

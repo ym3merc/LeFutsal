@@ -43,6 +43,12 @@ function fixtureChip(fx) {
   return `<span class="fpl-fx fpl-fx-${fx.difficulty ?? 3}">${esc(fx.opponent)}${fx.home ? '' : '<i>(a)</i>'}</span>`;
 }
 
+/** How hard the next two gameweeks are: FPL's own difficulty, summed. A blank
+ *  gameweek is the hardest run there is — no fixture, no points. */
+const runOf = (t) => (t.fixtures.length
+  ? t.fixtures.reduce((n, f) => n + (f.difficulty ?? 3), 0) / t.fixtures.length
+  : 9);
+
 function teamRow(t, maxOverall) {
   // Group this team's fixtures by gameweek, in order.
   const byGw = new Map();
@@ -63,48 +69,156 @@ function teamRow(t, maxOverall) {
   </div>`;
 }
 
-function pickRow(p) {
-  const badge = p.status !== 'a'
-    ? `<span class="fpl-status fpl-status-${p.status}" title="${esc(p.news || STATUS_LABEL[p.status] || '')}">${STATUS_LABEL[p.status] ?? p.status}</span>`
-    : '';
-  return `<tr class="fpl-tap" data-drill="player:${p.id}">
-    <td class="fpl-pl">${esc(p.name)} ${badge}<span class="r-go">›</span></td>
-    <td class="fpl-tm">${esc(p.team)}</td>
-    <td class="n">£${p.price.toFixed(1)}</td>
-    ${p.byGw.map((g) => `<td class="n" title="${esc(g.opponents.join(', ') || 'no fixture')}">${g.proj || '—'}</td>`).join('')}
-    <td class="n fpl-total">${p.projTotal}</td>
-    <td><span class="fpl-conf fpl-conf-${confClass(p.confidence)}">${p.confidence}%</span></td>
-  </tr>`;
+/* ════════════════════════════════════════════════════ the player finder */
+/**
+ * One ranked list with facets over it, in place of six tables.
+ *
+ * "Top by position", "best value" and "differentials" were three tables
+ * answering three fixed questions, two of them scrolling sideways on a phone
+ * to reach the column that mattered. They are all the same list under
+ * different filters — so keep the list and move the filters into the open,
+ * where a fourth question can be asked without a fourth table.
+ */
+const SORTS = {
+  total: ['Projected total', (a, b) => b.projTotal - a.projTotal],
+  perM: ['Points per £m', (a, b) => b.ptsPerM - a.ptsPerM],
+  price: ['Cheapest first', (a, b) => a.price - b.price],
+  owned: ['Least owned', (a, b) => a.ownership - b.ownership],
+};
+
+/** What the finder is currently showing. Outlives a re-render, so a poll
+ *  arriving mid-browse does not throw away the filters someone set. */
+const finder = { pos: 'ALL', maxPrice: null, diffOnly: false, hideDoubtful: false, sort: 'total', limit: 15 };
+
+const matches = (p) => (finder.pos === 'ALL' || p.pos === finder.pos)
+  && (finder.maxPrice == null || p.price <= finder.maxPrice)
+  && (!finder.diffOnly || p.ownership < 10)
+  && (!finder.hideDoubtful || p.status === 'a');
+
+/** The three lists this replaces, as three headlines over the top of it. */
+function finderLeads(players) {
+  const sorted = (fn) => [...players].sort(fn);
+  const picks = [
+    ['Top projected', sorted((a, b) => b.projTotal - a.projTotal), (p) => `${p.projTotal} over two gameweeks · £${p.price.toFixed(1)}m`],
+    ['Best value', sorted((a, b) => b.ptsPerM - a.ptsPerM), (p) => `${p.ptsPerM} pts per £m · £${p.price.toFixed(1)}m`],
+    ['Biggest differential', players.filter((p) => p.ownership < 10)
+      .sort((a, b) => b.projTotal - a.projTotal), (p) => `${p.projTotal} projected · ${p.ownership.toFixed(1)}% owned`],
+  ];
+  // Three cards naming the same player is one card. Each takes the best
+  // candidate the ones before it have not already claimed.
+  const taken = new Set();
+  const cards = [];
+  for (const [label, who, line] of picks) {
+    const p = who.find((q) => !taken.has(q.id));
+    if (!p) continue;
+    taken.add(p.id);
+    cards.push([label, p, line]);
+  }
+  return `<div class="finder-leads">${cards.map(([label, p, line]) => `<button type="button"
+    class="finder-lead" data-drill="player:${p.id}">
+    <span class="fl-label">${esc(label)}</span>
+    <span class="fl-name">${esc(p.name)} <i>${esc(p.team)}</i></span>
+    <span class="fl-line">${esc(line(p))}</span>
+  </button>`).join('')}</div>`;
 }
 
-function posTable(pos, players, gwLabels) {
-  if (!players.length) return '';
-  return `<div class="fpl-pos-card">
-    <h4>${POS_LABEL[pos]}</h4>
-    <div class="scrollx"><table class="fpl-table">
+function finderTable(players, gwLabels) {
+  const shown = [...players].filter(matches).sort(SORTS[finder.sort][1]);
+  const rows = shown.slice(0, finder.limit);
+  if (!rows.length) return '<p class="fpl-empty">Nobody matches those filters — widen the price or clear a toggle.</p>';
+  return `<div class="scrollx"><table class="fpl-table finder-table">
       <thead><tr>
-        <th>Player</th><th>Club</th><th class="n">Price</th>
+        <th class="n">#</th><th>Player</th><th>Club</th><th class="n">Price</th>
         ${gwLabels.map((g) => `<th class="n">${esc(g)}</th>`).join('')}
-        <th class="n">Total</th><th>Confidence</th>
+        <th class="n">Total</th><th class="n">Pts/£m</th><th class="n">Own</th>
       </tr></thead>
-      <tbody>${players.map(pickRow).join('')}</tbody>
-    </table></div>
-  </div>`;
-}
-
-function miniTable(title, players, valueKey, valueLabel) {
-  if (!players.length) return '';
-  return `<div class="fpl-pos-card">
-    <h4>${esc(title)}</h4>
-    <div class="scrollx"><table class="fpl-table">
-      <thead><tr><th>Player</th><th>Club</th><th class="n">Price</th><th class="n">${esc(valueLabel)}</th><th>Own%</th></tr></thead>
-      <tbody>${players.map((p) => `<tr>
-        <td class="fpl-pl">${esc(p.name)}</td><td class="fpl-tm">${esc(p.team)}</td>
-        <td class="n">£${p.price.toFixed(1)}</td><td class="n fpl-total">${p[valueKey]}</td>
+      <tbody>${rows.map((p, i) => `<tr class="fpl-tap" data-drill="player:${p.id}">
+        <td class="n fpl-rank">${i + 1}</td>
+        <td class="fpl-pl">${esc(p.name)}
+          <span class="fpl-pos-tag ch-ink-${p.pos}">${p.pos === 'GKP' ? 'GK' : p.pos}</span>
+          ${p.status !== 'a' ? `<span class="fpl-status fpl-status-${p.status}" title="${esc(p.news || '')}">${STATUS_LABEL[p.status] ?? p.status}</span>` : ''}
+        </td>
+        <td class="fpl-tm">${esc(p.team)}</td>
+        <td class="n">£${p.price.toFixed(1)}</td>
+        ${p.byGw.map((g) => `<td class="n" title="${esc(g.opponents.join(', ') || 'no fixture')}">${g.proj ? g.proj.toFixed(1) : '—'}</td>`).join('')}
+        <td class="n fpl-total">${p.projTotal.toFixed(1)}</td>
+        <td class="n">${p.ptsPerM.toFixed(1)}</td>
         <td class="n">${p.ownership.toFixed(1)}%</td>
       </tr>`).join('')}</tbody>
     </table></div>
-  </div>`;
+    <div class="finder-foot">
+      <span>Showing ${rows.length} of ${shown.length} matching · ${players.length} ranked</span>
+      ${shown.length > rows.length ? '<button type="button" class="btn btn-ghost" data-facet="more">Show more</button>' : ''}
+    </div>`;
+}
+
+function finderBody(data) {
+  const players = data.players ?? [];
+  if (!players.length) return '<p class="fpl-empty">No projections yet.</p>';
+  const gwLabels = (data.gameweeks ?? []).map((g) => `GW${g.gw}`);
+  const top = Math.ceil(Math.max(...players.map((p) => p.price)));
+  const floor = Math.floor(Math.min(...players.map((p) => p.price)));
+  const cap = finder.maxPrice ?? top;
+  return `${finderLeads(players)}
+    <div class="finder-facets">
+      <div class="seg" role="group" aria-label="Position">
+        ${['ALL', 'GKP', 'DEF', 'MID', 'FWD'].map((p) => `<button type="button" class="${finder.pos === p ? 'on' : ''}"
+          data-facet="pos" data-val="${p}">${p === 'ALL' ? 'All' : (p === 'GKP' ? 'GK' : p)}</button>`).join('')}
+      </div>
+      <label class="facet-price">Max price
+        <input type="range" min="${floor}" max="${top}" step="0.1" value="${cap}" data-facet="price">
+        <b>£${cap.toFixed(1)}m</b>
+      </label>
+      <label class="facet-check"><input type="checkbox" data-facet="diff"${finder.diffOnly ? ' checked' : ''}> Under 10% owned</label>
+      <label class="facet-check"><input type="checkbox" data-facet="doubt"${finder.hideDoubtful ? ' checked' : ''}> Hide doubtful</label>
+      <label class="facet-sort">Sort
+        <select data-facet="sort">${Object.entries(SORTS).map(([k, [label]]) => `<option value="${k}"${finder.sort === k ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>
+      </label>
+    </div>
+    ${finderTable(players, gwLabels)}`;
+}
+
+/**
+ * Redraw the finder alone, so a filter does not cost the page its scroll
+ * position — and hand focus back to the control that was just used, which
+ * replacing the markup would otherwise drop on the floor.
+ */
+function redrawFinder(focus) {
+  const box = $('#fplFinder');
+  if (!box || !current) return;
+  box.innerHTML = finderBody(current);
+  if (focus) box.querySelector(focus)?.focus();
+}
+
+/** Facet changes, from anywhere inside the finder. */
+function onFacet(e) {
+  const el = e.target.closest('[data-facet]');
+  if (!el) return;
+  const kind = el.dataset.facet;
+
+  if (el.tagName === 'BUTTON') {
+    if (e.type !== 'click') return;
+    if (kind === 'more') { finder.limit += 15; redrawFinder('[data-facet="more"]'); return; }
+    if (kind !== 'pos') return;
+    finder.pos = el.dataset.val;
+  } else {
+    // The slider reports itself continuously while it is being dragged.
+    // Rebuilding the panel on every one of those would replace the slider
+    // under the thumb, so only the reading moves until the drag settles.
+    if (kind === 'price' && e.type === 'input') {
+      const out = el.parentElement.querySelector('b');
+      if (out) out.textContent = `£${Number(el.value).toFixed(1)}m`;
+      return;
+    }
+    if (e.type !== 'change') return;
+    if (kind === 'price') finder.maxPrice = Number(el.value);
+    else if (kind === 'diff') finder.diffOnly = el.checked;
+    else if (kind === 'doubt') finder.hideDoubtful = el.checked;
+    else if (kind === 'sort') finder.sort = el.value;
+    else return;
+  }
+  finder.limit = 15;
+  redrawFinder(kind === 'pos' ? `[data-facet="pos"][data-val="${finder.pos}"]` : `[data-facet="${kind}"]`);
 }
 
 /* ══════════════════════════════════ above the fold: five numbers, three charts */
@@ -314,8 +428,9 @@ function gapByLine(review) {
 }
 
 /** Who is worth buying? Price against projection, bubble size for ownership. */
-function valueScatter(topPicks) {
-  const all = Object.values(topPicks ?? {}).flat().filter((p) => p.projTotal > 0);
+function valueScatter(players) {
+  // The whole ranking would be a cloud; the top of it is where the decision is.
+  const all = (players ?? []).slice(0, 40);
   if (all.length < 4) return '';
   const W = 320;
   const H = 182;
@@ -367,7 +482,7 @@ function valueScatter(topPicks) {
 
 /** Rows 1 and 2 together: the part of the page meant to be read standing up. */
 function analyticsHeader(data) {
-  const charts = [trendChart(data.history ?? []), gapByLine(data.review), valueScatter(data.topPicks)]
+  const charts = [trendChart(data.history ?? []), gapByLine(data.review), valueScatter(data.players)]
     .filter(Boolean).join('');
   return `${kpiStrip(data)}${charts ? `<section class="fpl-charts">${charts}</section>` : ''}`;
 }
@@ -581,6 +696,62 @@ function xiPitch(bestXI) {
     ${pitchMarkings('vertical', 104 / 68)}
     ${markers.join('')}
   </div>`;
+}
+
+/* ═══════════════════════════════════════════════ the briefing: what to do */
+/**
+ * Three calls and one sentence about next week.
+ *
+ * Each call is a rule applied to the ranking, and the rule is printed with
+ * it — this board does not have opinions, it has sorts, and saying which sort
+ * produced a line is the difference between advice and a horoscope.
+ */
+function threeCalls(data) {
+  const players = data.players ?? [];
+  const xi = data.gameweeks?.[0]?.bestXI;
+  const span = (data.gameweeks ?? []).map((g) => `GW${g.gw}`).join('–');
+  if (!players.length || !xi) return '';
+
+  const buy = [...players].filter((p) => p.ownership < 15 && p.status === 'a')
+    .sort((a, b) => b.ptsPerM - a.ptsPerM)[0];
+  const drop = [...(data.injuryWatch ?? [])].sort((a, b) => b.ownership - a.ownership)[0];
+  const hold = [...xi.players].sort((a, b) => b.projTotal - a.projTotal)[0];
+
+  const calls = [
+    buy && ['In', buy, `${buy.ptsPerM} points per £m at £${buy.price.toFixed(1)}m, owned by ${buy.ownership.toFixed(1)}%`,
+      'best value under 15% ownership'],
+    drop && ['Out', drop, `${STATUS_LABEL[drop.status] ?? drop.status}${drop.news ? ` — ${drop.news}` : ''}, and ${drop.ownership.toFixed(1)}% of squads still hold him`,
+      'most-owned flagged player'],
+    hold && ['Hold', hold, `${hold.projTotal} projected across ${span}`, `highest two-week total in the GW${data.gameweeks[0].gw} XI`],
+  ].filter(Boolean);
+
+  return `<section class="fpl-section">
+    <h3>Three calls this week</h3>
+    <p class="fpl-sub">Each one is a sort over the ranking, named so you can disagree with the rule rather than the result</p>
+    <div class="calls">${calls.map(([verb, p, line, rule]) => `<button type="button" class="call call-${verb.toLowerCase()}" data-drill="player:${p.id}">
+      <span class="call-verb">${verb}</span>
+      <span class="call-body">
+        <b>${esc(p.name)} <i>${esc(p.team)}</i></b>
+        <span>${esc(line)}</span>
+        <em>${esc(rule)}</em>
+      </span>
+      <span class="r-go">›</span>
+    </button>`).join('')}</div>
+    ${nextWeekLine(data)}
+  </section>`;
+}
+
+/** What changes a week out, in one sentence. */
+function nextWeekLine(data) {
+  const [a, b] = data.gameweeks ?? [];
+  if (!a?.bestXI || !b?.bestXI) return '';
+  const dProj = round1(b.bestXI.totalProj - a.bestXI.totalProj);
+  const dCost = round1(b.bestXI.totalCost - a.bestXI.totalCost);
+  const lead = [...b.bestXI.players].sort((x, y) => y.gwProj - x.gwProj)[0];
+  return `<p class="ch-takeaway">GW${b.gw}'s best XI
+    ${dProj === 0 ? 'holds at' : `${dProj > 0 ? 'rises to' : 'drops to'}`} <strong>${b.bestXI.totalProj} xPts</strong>
+    and is <strong>£${Math.abs(dCost).toFixed(1)}m ${dCost > 0 ? 'dearer' : 'cheaper'}</strong>${lead
+      ? ` — ${esc(lead.name)} leads it at ${lead.gwProj}` : ''}.</p>`;
 }
 
 function mvpCard(gw) {
@@ -837,8 +1008,7 @@ function wireDrills(el) {
 function indexPlayers(data) {
   const index = new Map();
   const add = (p) => { if (p?.id != null && !index.has(p.id)) index.set(p.id, p); };
-  for (const list of Object.values(data.topPicks ?? {})) list.forEach(add);
-  for (const list of [data.bestValue, data.differentials, data.injuryWatch]) (list ?? []).forEach(add);
+  for (const list of [data.players, data.injuryWatch]) (list ?? []).forEach(add);
   for (const gw of data.gameweeks ?? []) {
     (gw.bestXI?.players ?? []).forEach(add);
     add(gw.mvp);
@@ -855,6 +1025,12 @@ export function renderFplDashboard(data) {
   current = data;
   playerIndex = data?.ready ? indexPlayers(data) : new Map();
   wireDrills(box);
+  if (!box.dataset.facets) {
+    box.dataset.facets = '1';
+    box.addEventListener('click', onFacet);
+    box.addEventListener('input', onFacet);
+    box.addEventListener('change', onFacet);
+  }
 
   if (!data?.ready) {
     box.innerHTML = `<div class="fpl-wrap"><p class="fpl-empty">
@@ -881,7 +1057,7 @@ export function renderFplDashboard(data) {
       <a href="#fplReview">Last week's advice</a>
       <a href="#fplXI">Best XI pitches</a>
       <a href="#fplRanks">Player finder</a>
-      <a href="#fplInjuries">Injury watch</a>
+      <a href="#fplInjuries">Avoid this week</a>
     </nav>
 
     ${reviewSection(data.review)}
@@ -896,30 +1072,30 @@ export function renderFplDashboard(data) {
       <div class="fpl-xi-grid">${data.gameweeks.map(xiCard).join('')}</div>
     </section>
 
+    ${threeCalls(data)}
+
     <section class="fpl-section">
-      <h3>Team form</h3>
-      <p class="fpl-sub">FPL's own home/away strength rating, ranked, with each side's next two fixtures</p>
+      <h3>Fixture swing · next two</h3>
+      <p class="fpl-sub">FPL's own strength rating with the two gameweeks ahead — easiest run first, because
+        that is the order a transfer is decided in. The number in front is the strength rank.</p>
       <div class="fpl-teams-head">
         <span></span><span>Team</span><span>Strength</span><span>${esc(gwLabels[0] ?? '')}</span><span>${esc(gwLabels[1] ?? '')}</span>
       </div>
-      <div class="fpl-teams">${data.teamForm.map((t) => teamRow(t, data.maxOverall)).join('')}</div>
+      <div class="fpl-teams">${[...data.teamForm]
+        .sort((x, y) => runOf(x) - runOf(y))
+        .map((t) => teamRow(t, data.maxOverall)).join('')}</div>
     </section>
 
     <section class="fpl-section" id="fplRanks">
-      <h3>Full rankings by position</h3>
-      <p class="fpl-sub">Projected points from recent form, fixture difficulty and chance of playing</p>
-      <div class="fpl-pos-grid">
-        ${Object.entries(data.topPicks).map(([pos, players]) => posTable(pos, players, gwLabels)).join('')}
-      </div>
-    </section>
-
-    <section class="fpl-section fpl-cols">
-      ${miniTable('Best value', data.bestValue, 'ptsPerM', 'Pts/£m')}
-      ${miniTable('Differentials (under 10% owned)', data.differentials, 'projTotal', 'Proj. pts')}
+      <h3>Player finder</h3>
+      <p class="fpl-sub">One ranked list — filter it instead of scrolling four tables sideways.
+        Projected points from recent form, fixture difficulty and chance of playing.</p>
+      <div id="fplFinder">${finderBody(data)}</div>
     </section>
 
     <section class="fpl-section" id="fplInjuries">
-      <h3>Injury &amp; fitness watch</h3>
+      <h3>Avoid this week</h3>
+      <p class="fpl-sub">Widely owned and carrying a flag</p>
       ${data.injuryWatch.length ? `<div class="fpl-injuries">${data.injuryWatch.map((p) => `
         <div class="fpl-injury">
           <span class="fpl-status fpl-status-${p.status}">${STATUS_LABEL[p.status] ?? p.status}</span>

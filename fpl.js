@@ -149,22 +149,23 @@ export function computeDashboard(bootstrap, fixtures) {
     }
   }
 
-  const topPicks = { GKP: [], DEF: [], MID: [], FWD: [] };
-  for (const p of players) if (topPicks[p.pos]) topPicks[p.pos].push(p);
-  for (const pos of Object.keys(topPicks)) {
-    topPicks[pos] = topPicks[pos].sort((a, b) => b.projTotal - a.projTotal).slice(0, 8);
-  }
-
-  const bestValue = players
+  /**
+   * One ranked list, not four sliced ones.
+   *
+   * The page used to be sent the top eight per position, the top eight by
+   * value and the top eight differentials — three answers to three questions
+   * the server had to guess in advance. Send the ranking instead and let the
+   * dashboard filter it: every one of those lists is a filter over this one,
+   * and so is every question nobody thought to ask.
+   *
+   * Capped at 150. Past that the projection is indistinguishable from noise
+   * and it is only weight on a free instance's socket.
+   */
+  const ranked = players
     .filter((p) => p.projTotal > 0 && p.price > 0)
-    .map((p) => ({ ...p, ptsPerM: round1(p.projTotal / p.price) }))
-    .sort((a, b) => b.ptsPerM - a.ptsPerM)
-    .slice(0, 8);
-
-  const differentials = players
-    .filter((p) => p.ownership < 10 && p.projTotal > 0)
     .sort((a, b) => b.projTotal - a.projTotal)
-    .slice(0, 8);
+    .slice(0, 150)
+    .map((p) => ({ ...p, ptsPerM: round1(p.projTotal / p.price) }));
 
   const injuryWatch = players
     .filter((p) => p.status !== 'a' && (p.ownership >= 2 || p.status === 'i' || p.status === 's'))
@@ -193,9 +194,7 @@ export function computeDashboard(bootstrap, fixtures) {
     gameweeks,
     teamForm,
     maxOverall,
-    topPicks,
-    bestValue,
-    differentials,
+    players: ranked,
     injuryWatch,
   };
 }

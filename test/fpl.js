@@ -51,11 +51,15 @@ ok('team form ranks the stronger side first', d.teamForm[0].short === 'STR', d.t
 ok('a team fixture list is scoped to the two-gameweek window',
   d.teamForm.find((t) => t.short === 'STR').fixtures.every((f) => f.gw === 2 || f.gw === 3));
 
-const ready = d.topPicks.MID.find((p) => p.id === 10);
-const crocked = d.topPicks.FWD.find((p) => p.id === 20);
+// One ranked list is sent, not a slice per position: everything the page shows
+// is a filter over it, so anyone projected to score has to be in it.
+const ready = d.players.find((p) => p.id === 10);
+const crocked = d.players.find((p) => p.id === 20);
 ok('a fit in-form player against easy fixtures gets a positive projection', ready?.projTotal > 0, ready?.projTotal);
-ok('an injured player with 0% chance of playing is projected near zero', crocked?.projTotal === 0, crocked?.projTotal);
-ok('the fit player outscores the injured one despite similar underlying form', ready.projTotal > crocked.projTotal);
+ok('a player projected at zero is left out of the ranking entirely', !crocked, crocked?.projTotal);
+ok('the ranking is ordered by projection', d.players.every((p, i) => !i || d.players[i - 1].projTotal >= p.projTotal));
+ok('each ranked player carries the value reading the finder sorts on',
+  d.players.every((p) => typeof p.ptsPerM === 'number'));
 
 ok('the injured, meaningfully-owned player is flagged for the fitness watch',
   d.injuryWatch.some((p) => p.id === 20));
